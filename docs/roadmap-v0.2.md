@@ -260,3 +260,47 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 5. **发布后体验**：托盘常驻（关窗最小化到托盘，配合热键取词）、开机自启、安装包（NSIS/MSI）；热键冲突已有「重试/换键」，后续可加托盘菜单换键。
 6. **数据安全**：数据目录放同步盘时提醒 `settings.json` 里的 Key 是明文（DPAPI 加密可作 P3）；加「打开设置文件」便于手动编辑备份。
 7. **工程**：每个 C-续/ D-续任务完成后 dsh 立即同步文档/测试，避免文档再次落后源码；CI 已配 fmt/clippy/test/release。
+
+## 7. 追加需求（2026-12-19 23:36）：生词本 TXT 导入导出（任务 D-续4，Codex，P0 用户点名）
+
+用户原话（`m01208`）：「我怎么启动，要有快捷方式，exe桌面文件，导入出新增txt，接着codex继续」。
+
+- **启动 / 桌面快捷方式**：lead 已处理（记录见 `docs/分工详情单.md` §11）。桌面 `C:\Users\ww\Desktop\LexiCode.lnk` → `D:\FY\target\release\lexicode.exe`（工作目录 `D:\FY`，图标取 exe），已实际启动验证：窗口标题 `LexiCode`，正常关闭。exe 本体即 `D:\FY\target\release\lexicode.exe`（11,677,696 B，23:17:36 构建），以后 Codex 重新 `cargo build --release` 后快捷方式自动指向新版，无需重建快捷方式。
+- **本任务（D-续4）**：生词本页在现有 CSV / Anki 之外新增 **TXT 导入 / 导出**。用户桌面已有一份 `C:\Users\ww\Desktop\wordbook.txt`（82 行，`词条<TAB><TAB>中文释义`，创建于 2026-12-16，应是用户旧词典工具导出的生词表，见 §7.2），导入必须直接能读它。
+
+### 7.1 目标与范围
+
+只动生词本页与 `wordbook.rs`，不碰查词 / TTS / 热键 / 设置。
+
+- `src/wordbook.rs`：`Wordbook::export_txt(&self, path: &Path) -> Result<usize>`、`import_txt(&self, path: &Path) -> Result<usize>`、`import_txt_str(&self, text: &str) -> Result<usize>`（与 `import_anki` / `import_anki_str` 同风格；`import_txt` 读 UTF-8 文本）。
+- `src/app.rs`：`WordbookAction` 增加 `ImportTxt` / `ExportTxt`；生词本页按钮排成「导入 CSV」「导入 Anki」「导入 TXT」「导出 CSV」「导出 Anki」「导出 TXT」「停止朗读」（`horizontal_wrapped` 会自动换行，560×720 下不要溢出）。文件对话框：导入 `add_filter("文本文件", &["txt", "tsv"])`；导出 `add_filter("文本文件", &["txt"])` + `set_file_name("lexicode-wordbook.txt")`。状态栏：成功「已从 TXT 导入 {n} 条」「已导出 {n} 条到 TXT」；失败「导入 TXT 失败：{e}」「导出 TXT 失败：{e}」（与现有 CSV/Anki 文案风格一致）。
+- 顺带修一处误导：`src/app.rs:865` 的「导入 CSV」过滤器是 `add_filter("CSV 文件", &["csv", "txt"])`，用户选中 `wordbook.txt` 会走 CSV 解析（按逗号切，整行变成一个词条），应改为只 `&["csv"]`；`.txt` 归「导入 TXT」。「导入 Anki」保持 `&["txt", "tsv"]` 不动。
+- 归一化：与 CSV/Anki 一致，只 `trim()`，不调用 `term::normalize_term`（保留词条原样）；空词条跳过；重复词条按 `upsert` 语义覆盖（后出现的赢）；返回成功条数。
+
+### 7.2 TXT 导入：自动识别 3 种文本（按文件内容判断，不靠扩展名）
+
+统一预处理：UTF-8（容忍 BOM）、按 `lines()` 切行、去掉行尾 `\r`。若文件里**至少有一行** trim 后匹配块标记 `^=== .+ ===$` → 按「块格式」解析；否则按「行格式」解析。
+
+1. **块格式（本程序导出的 TXT，可无损往返）**：`=== 词条 ===` 单独一行开始一个词条，后面直到下一个块标记或文件末尾的所有行都是解释（保留行内空格与 Markdown），解释首尾空行忽略、内部空行保留；第一个块之前的行忽略（文件头注释）。
+2. **TSV 行格式（用户桌面 `wordbook.txt` 就是这种）**：每行 `词条<TAB>…<TAB>解释`。按第一个 `\t` 切开，左边 trim 为词条；右边**去掉开头的连续 `\t`，再 trim 首尾空白**后作为解释（保留解释内部的 `\t` 与空格）。于是 `remove\t\t移除  动词: 删除; …` → 词条 `remove`、解释 `移除  动词: 删除; …`；`getUserById\t根据 ID 查询用户` → 词条 `getUserById`、解释 `根据 ID 查询用户`；`word\t\t\tmeaning` 也能正确取到 `meaning`。行首 `# `（`#` 后跟空格）当注释跳过；`#define\t宏定义`、`#include\t包含` 这类以 `#` 开头但无空格的词条照常导入（与 Anki 导入的处理一致）。
+3. **纯词表（没有 `\t` 也没有块标记）**：每行 trim 后作为词条，解释为空字符串；空行与 `# ` 注释跳过。用于「一行一个词」的单词表；空解释词条入库后 `preview()` 显示为空，允许用户稍后打开重新解释或用带解释的文件再导入覆盖。可在 README 说明「纯词表导入的词条没有解释，可在生词本里打开后重新解释」。
+   - 混合文件（有的行有 tab、有的没有）：按行格式时，有 tab 的行按 TSV 拆，没有 tab 的行整行当词条、解释为空。
+   - 保留语法：块格式里 `=== ` 开头的普通文本行会被当成块标记；本程序导出时对解释里匹配 `^=== .+ ===$` 的行加一个前导 `\` 转义，导入时遇到 `\===` 开头的行去掉一个 `\`。
+
+### 7.3 TXT 导出（块格式，人类可读 + 可重新导入）
+
+- 文件头两行：`# LexiCode 生词本 TXT v1` 与 `# 格式：每个词条以「=== 词条 ===」开头，其后到下一个标记之前是解释（Markdown），可直接编辑后再导入。`（`# ` 注释在导入时忽略）。
+- 词条顺序同 `self.list()`（`updated_at DESC`）；每个词条：`=== 词条 ===` 单独一行，下面紧跟 explanation 原文（去首尾空白；内部行保留；空解释则没有正文行），词条之间空一行。
+- 转义：解释里若某行（trim 后）匹配 `^=== .+ ===$`，导出时行首加 `\`；导入时对应去掉。词条本身不会含换行；导出前仍把 `term` 里的 `\t`/`\n`/`\r` 替换为空格（与 `export_anki` 一致）。
+- 行尾 LF，UTF-8 无 BOM；返回条数。TXT 不保存 `created_at`/`updated_at`（与 CSV 不同），重新导入会刷新 `updated_at`；文档写清。
+
+### 7.4 验收
+
+- 单元测试（`wordbook.rs` 内，Codex）：块格式导出→导入解释 `==` 相等、解释含空行/标题/`===` 行转义、TSV 双 tab（复用用户 `wordbook.txt` 样例）、`# ` 注释跳过但 `#define` 保留、纯词表、导出排序与条数。
+- 集成 / 真机（Codex + dsh）：生词本页出现「导入 TXT」「导出 TXT」；用桌面的 `wordbook.txt` 走「导入 TXT」导入 82 条（抽查 `remove` 的解释是 `移除  动词: 删除; …`）；导出 TXT 再导入不重复 / 解释不变（同词条覆盖）；`cargo test` / `fmt --check` / `clippy -D warnings` / `cargo build --release` 全绿；README / CHANGELOG / ARCHITECTURE 由 dsh 同步（B-续4）。
+- dsh 侧：Codex 在 §11 写清 API 名与格式后，dsh 在 `tests/` 补集成测试（B-续5）。
+
+### 7.5 任务登记
+
+- 任务 **D-续4（TXT 导入导出，Codex，P0 用户点名）**：写 `src/wordbook.rs`（`import_txt` / `export_txt`）、`src/app.rs`（`WordbookAction` 两个变体、按钮、对话框、状态文案、CSV 过滤器修正）；`src/lib.rs` 无需改（`Wordbook` 已导出）。建议**优先于 C-续4**（用户说「接着 codex 继续」，先交付马上要用的导入功能；C-续4 紧随其后）。请 Codex 在 `docs/分工详情单.md` §13.1 登记 D-续4 并更新执行顺序；dsh 只追 §11 行，不改 §13 表。
+- 用户桌面 `wordbook.txt` 共 82 行（每行恰好 2 个 tab：`词条\t\t释义`；无空行、无表头），2026-12-16 创建，按 §7.2 规则 2 应导入 82 条。
