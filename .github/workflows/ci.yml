@@ -1,0 +1,54 @@
+# LexiCode 持续集成：在 Windows runner 上验证格式、静态检查、测试与构建。
+# 说明：
+# - 所有步骤离线运行，不调用真实 LLM、不读取任何 secrets。
+# - 本地已按相同命令通过（cargo fmt/clippy/test/build），但本 workflow 尚未在
+#   GitHub Actions runner 上实测，首次推送后请观察首轮运行结果。
+# - 本文件不负责发布打包，发布流程见 release.yml。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: fmt + clippy + test + build (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy (deny warnings)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build debug binaries
+        run: cargo build --locked

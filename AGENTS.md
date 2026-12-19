@@ -1,0 +1,77 @@
+# LexiCode —— 协作说明（给其他 coding agent）
+
+> 本文件给同时参与本项目的其他 AI 工具（如 dsh）看。请先读完再动手。
+
+## 项目是什么
+
+Windows 桌面词典 + 编程术语解释器，Rust + eframe/egui。
+
+- 每次查词直接调 OpenAI 兼容接口的大模型（默认 DeepSeek `deepseek-flash`）。
+- 解释：词义、拆分（camelCase / snake_case / XMLHttpRequest）、编程语境、作用场景、易混示例。
+- SQLite 生词本 + CSV / Anki 导入导出；Windows TTS 朗读；全局热键 `Ctrl+Alt+D` 取词（模拟 Ctrl+C 读剪贴板）。
+- 目标：做成 GitHub 开源项目（MIT）。
+
+## 当前进度（A1/A2/A3/A4 均已通过）
+
+| 文件 | 状态 |
+| --- | --- |
+| `Cargo.toml` | 依赖已定稿（eframe 0.38、reqwest、rusqlite、global-hotkey、arboard、rfd、csv、chrono、windows 0.101） |
+| `src/main.rs` | 入口：注册全局热键、启动 eframe；已改为调用 `lexicode` 库 |
+| `src/lib.rs` | 导出库模块，供集成测试使用 |
+| `src/app.rs` | egui 界面：查词 / 生词本 / 设置 三个页签，markdown 渲染，后台线程 + channel |
+| `src/llm.rs` | OpenAI 兼容 `/chat/completions` 客户端，`explain()` 与 `ping()` |
+| `src/wordbook.rs` | SQLite 生词本，upsert / list / delete / CSV / Anki 导入导出 |
+| `src/capture.rs` | 模拟 Ctrl+C + 读剪贴板（`windows` 0.101 `SendInput`） |
+| `src/settings.rs` | `%APPDATA%\LexiCode\settings.json`（含 `thinking` 开关，默认关） |
+| `src/term.rs` | 标识符拆分、规范化、TTS 朗读形式 |
+| `src/tts.rs` | PowerShell + System.Speech 朗读 |
+
+## 下一步（按顺序）
+
+1. ~~真机冒烟测试（A3）~~ ✅ 已通过（查词、生词本、朗读、热键取词、设置读写、CSV/Anki 往返）。
+2. 与 dsh 的文档合并：dsh 产出 `README.md` / `LICENSE` / `CONTRIBUTING.md` / `.github/**` / `docs/ARCHITECTURE.md` / `docs/PROMPT.md` / `docs/uia-research.md` / `docs/issues-from-dsh.md` / `tests/**` 已落盘；Codex 已按问题清单修完第一轮，等 dsh 做 §13 的 `B-续1` 文档同步。
+3. 后续功能（见 `docs/分工详情单.md` §13 接续任务池）：~~剪贴板恢复（A-续1）~~、~~无选区提示（A-续2）~~、~~泛型尖括号（A-续4）~~、~~停止朗读按钮（A-续5）~~、~~环境变量 Key 不落盘（A-续6）~~ 均已完成；剩下 UI Automation 取词、热键可配置、开机自启、托盘常驻；**A-续3（`git init` + 推送 GitHub）卡在用户给仓库名与账号**。
+4. 经用户确认后再 `git init` 并推送到 GitHub。
+
+## 协作规则（重要）
+
+- **不要同时改同一个文件**：优先级上由主 agent（Codex）改 `src/*.rs` 与 `Cargo.toml`；其他 agent 先做 `README.md`、`LICENSE`、`.github/`、`docs/`。
+- **不要同时跑 `cargo build/check`**：会抢 `target/` 的锁，命令会卡住等对方。要跑之前先看有没有别的 cargo 在跑（`Get-Process cargo`）。
+- 共用同一个目录 `D:\FY`，不做 `git worktree`；改动直接用 git 提交，小步提交，避免互相覆盖。
+- 改了文件之后，在下面「变更记录」里加一行，写清改了哪些文件。
+- **谁先做完，谁就被分配下一件事**（`docs/分工详情单.md` §4.8）：一方交付完后不要停下来等指令，由另一方从 §13「接续任务池」指派下一项，经用户中继发出；池子空了才汇报等待。
+
+## 常用命令（PowerShell）
+
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+cargo check
+cargo test
+cargo run
+```
+
+## 约定
+
+- 代码、命令、路径、报错信息、库名保留英文；界面与文档用简体中文。
+- 代码注释可用英文，用户可见文案一律简体中文。
+- 不要把用户 API Key 写进仓库、日志或提交信息。
+
+## 变更记录
+
+- 2026-12-19：`cargo check` / `cargo test`（18 passed）/ `cargo fmt` / `cargo clippy -D warnings` / `cargo build` 全部通过；适配 eframe 0.38 API；拆出 `src/lib.rs`。
+- 2026-12-19：新增 `Settings.thinking`（设置页「思考模式」，默认关；只对 `api.deepseek.com` 发送 `"thinking":{"type":...}`，被 400/422 拒绝时去掉重试一次）——`src/settings.rs`、`src/llm.rs`、`src/app.rs`；`tests/settings_integration.rs` 补了一行 `thinking: false`。
+- 2026-12-19：按 `docs/issues-from-dsh.md` 修第一轮：热键取词后自动置前聚焦、TTS 不闪控制台且退出即停、CSV 往返不再拼时间戳、CSV 表头只认第一行、Anki 保留 `#define` 词条、`finish_reason="length"` 追加截断提示、`auto_save` 失败不中断消息循环、过期结果不覆盖当前词条、`load()` 补空 base_url/model、热键管理器初始化失败仍开窗口。单元测试 18→24，总计 52 passed，clippy/build release 全绿。
+- 2026-12-19：`docs/分工详情单.md` 新增 §4.8 自动接续规则与 §13 接续任务池；dsh 下一项 `B-续1`（文档同步）。
+- 2026-12-19：**修复热键在窗口最小化时卡死**：窗口最小化后 Windows 不发 `WM_PAINT`，egui 的 `update()`（也就是 `poll_worker`）不再运行，原来的「取词完成后再恢复窗口」逻辑永远等不到。现在把取词和恢复窗口都搬进全局热键线程：`capture::copy_selection` 完成后立刻 `restore_window_now()`（Win32 `FindWindowW` + `IsIconic` + `ShowWindow(SW_RESTORE/SW_SHOW)` + `SetForegroundWindow`），再 `tx.send(Captured)` + `request_repaint()`；删掉 `WorkerMsg::HotkeyPressed`、`capture_running`、`start_capture()` 与 `poll_worker` 里重复的 `show_window()`。`Cargo.toml` 的 `windows` features 增加 `Win32_UI_WindowsAndMessaging`。
+- 2026-12-19：**修复热键触发时 Ctrl+C 被识别成 Ctrl+Alt+C**：`src/capture.rs` 新增 `wait_modifiers_released()`（`GetAsyncKeyState` 轮询 Ctrl/Alt/Shift/Win，最多等 800ms）后再发 `SendInput`。
+- 2026-12-19：朗读成功后状态栏给出「正在朗读「…」」反馈（查词页与生词本页都加）。
+- 2026-12-19：**A3 真机冒烟通过**：设置页「思考模式」可见；「保存并测试连接」返回「连接成功：API Key、Base URL 与模型都可用」；朗读子进程存在且 `MainWindowHandle=0`（不闪控制台），退出后无残留 `powershell.exe`；「加入生词本」→ 生词本页出现词条 → 重启后仍在；导出 CSV / 导出 Anki / 导入 CSV / 导入 Anki 走原生文件对话框全部成功；「删除」生效；最小化窗口 + `Ctrl+Alt+D` 能恢复并取到选区文本（`target/restore-test.log`：`iconic=False fgText=[LexiCode] clip=[getUserById]`）。
+- 2026-12-19：验证结果：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（**58 passed** = 24 单元 + 6 regression_integration + 6 settings_integration + 10 term_integration + 12 wordbook_integration）、`cargo build --release` 全绿；release exe 11,608,576 B。
+- 2026-12-19：下一步（§13 接续任务池）：A-续1 取词后恢复用户原剪贴板 → A-续2 无选区时区分「取到选区」/「沿用剪贴板」的状态提示；dsh 侧要按最新源码重新同步文档（`CHANGELOG.md` 已存在）。
+- 2026-12-19：**A-续1 取词后恢复用户原剪贴板**：`src/capture.rs` 的 `copy_selection` 现在会在模拟 Ctrl+C 之前记下原剪贴板文本，取到选区后写回（`restore_clipboard`，只支持纯文本，图片/富文本还原不了，已在文档写清）；没选到东西时不写回，「先复制再按热键」的用法不受影响。
+- 2026-12-19：**A-续2 区分选区 / 旧剪贴板**：`capture.rs` 新增 `CaptureSource { Selection, Clipboard }` 与 `Captured { text, source }`，`copy_selection` 返回 `Result<Captured, String>`；`app.rs` 在沿用旧剪贴板时状态栏显示「没有取到选区，已沿用剪贴板内容「xxx」（正在请求模型解释…）」。
+- 2026-12-19：A-续1/A-续2 真机验证：有选区时 `clip=[SENTINEL-CLIP]`（原剪贴板已还原）且查到 `getUserById`；无选区时回落到剪贴板内容，状态栏显示「没有取到选区…」。`cargo test` 仍 58 passed，`clippy -D warnings` / `fmt` / `cargo build --release` 全绿，release exe 11,611,136 B。
+- 2026-12-19：**A-续1/A-续2 补单元测试**：`src/capture.rs` 把取词判定抽成纯函数 `decide(previous, changed, text) -> CaptureOutcome`（`Selection { text, restore }` / `Clipboard { text }` / `Empty { restore }`），`copy_selection` 只负责调 Win32 + 调 `decide`，行为不变；新增 6 个单元测试（选区→还原、无原剪贴板→不还原、无选区→沿用旧剪贴板且不还原、剪贴板被改但没读到文本→仍还原、剪贴板没动也没文本→不还原、`Captured` 字段）。`cargo test` **64 passed** = 30 单元 + 34 集成；`clippy -D warnings` / `fmt --check` 全绿；`cargo build --release` → 11,611,648 B（21:58:59）；真机复测：最小化 + `Ctrl+Alt+D` → `iconic=False fgText=[LexiCode] clip=[SENTINEL-CLIP]`（`target/cap-test.log`），界面查到 `getUserById`（`target/shot-41.png`）。
+- 2026-12-19：**A-续4 泛型尖括号 / A-续5 停止朗读按钮**：`src/term.rs` 的 `normalize_term` 拆成 `trim_outer_punctuation`（标点表去掉 `<` `>`）+ `strip_wrapping_angle_brackets`（只有最外层配对且中途没提前闭合的 `<...>` 才剥一层），`Vec<T>` / `Option<Vec<T>>` / `HashMap<String, Vec<u8>>` / `a < b` / `x >= y` 保持原样，`<Vec<T>>`→`Vec<T>`、`(Vec<T>)`→`Vec<T>`、`<div>`→`div`；`src/app.rs` 新增 `LookupAction::StopSpeak` / `WordbookAction::StopSpeak`，查词页与生词本页各加一个「停止朗读」按钮。`cargo test` **65 passed** = 31 单元 + 34 集成（新增 `keeps_generic_angle_brackets` 11 条断言）；`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release` 全绿，release exe 11,615,232 B（22:25:42）。真机验证：生词本页朗读后 `powershell` 朗读子进程=1 → 点「停止朗读」后=0、状态栏「已停止朗读」（`target/shot-44.png`→`shot-45.png`），查词页同样通过（`target/shot-47.png`）；剪贴板放 `Vec<T>` 点「从剪贴板取词」→ 输入框 `Vec<T>`、状态栏「已解释「Vec<T>」」、拆分 chip 为 `Vec` / `T`（`target/shot-46.png`）。
+- 2026-12-19：**A-续6 环境变量兜底的 API Key 不再落盘**：`src/settings.rs` 新增 `env_api_key()`（trim + 滤空）与 `Settings::for_disk(env_key: Option<&str>)`，`load()` 用它填兜底 Key，`save()` 写的是 `for_disk` 的副本——「等于当前 `DEEPSEEK_API_KEY`」的 Key 会被抹掉，因此保存设置不会把临时兜底 Key 变成长久明文；用户手填的 Key 照常写盘。`src/app.rs` 设置页在 Key 来自环境变量时多一行提示「当前 API Key 来自环境变量 DEEPSEEK_API_KEY：只在本次运行使用，保存设置时不会写进 settings.json。」新增单元测试 `settings::tests::for_disk_drops_only_the_env_fallback_key`（31→32 单元），`cargo test` **66 passed = 32 单元 + 34 集成**；`fmt --check`、`clippy --all-targets -- -D warnings`、`cargo build --release` 全绿，release exe 11,617,792 B（22:30:02）。真机：把 `APPDATA` 指到 `%TEMP%\lc-envtest-223010` 并设 `DEEPSEEK_API_KEY=sk-env-fallback-test` 启动 → 设置页出现该提示（`target/shot-48.png`）→ 点「保存设置」→ 落盘的 `settings.json` 里 `api_key` 为空而 `model`/`max_tokens` 正常（`target/shot-49.png`）→ 重启后 Key 仍从环境变量取到（`target/shot-50.png`）。该临时目录沙箱不让删，可手动删。
+- 2026-12-19：**A-续7 Anki 导出转义 term**：`src/wordbook.rs` 的 `export_anki` 之前只转义 `explanation`，词条里含 `\t`/`\n` 会让导出的数据多出一列/多出一行、再导入变形；现在 `let term = entry.term.replace(['\t', '\n', '\r'], " ")`（clippy 要求合并 replace）。新增单元测试 `anki_export_escapes_tabs_and_newlines_in_terms`（33 单元）。`cargo test` **67 passed = 33 单元 + 34 集成**；`fmt --check` / `clippy -D warnings` / `cargo build --release` 全绿，release exe 11,618,816 B（22:36:44）。另：dsh 写了 `docs/roadmap-v0.2.md`（v0.2 路线图与设计稿），Codex 的审阅意见在 `docs/分工详情单.md` §14，v0.2 任务池在 §13.1（C-续2 置顶/固定大小 为下一项）。

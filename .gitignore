@@ -1,0 +1,13 @@
+/target/
+*.pdb
+*.rs.bk
+.DS_Store
+/lexicode-wordbook.csv
+
+# LexiCode runtime data / local secrets
+/.lexicode/
+/audio/
+/settings.json
+*.db
+*.db-shm
+*.db-wal

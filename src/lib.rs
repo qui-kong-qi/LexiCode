@@ -1,0 +1,12 @@
+//! LexiCode core library.
+//!
+//! The binary entry point lives in `main.rs`; keeping the domain modules here
+//! makes them available to integration tests without starting the GUI.
+
+pub mod app;
+pub mod capture;
+pub mod llm;
+pub mod settings;
+pub mod term;
+pub mod tts;
+pub mod wordbook;

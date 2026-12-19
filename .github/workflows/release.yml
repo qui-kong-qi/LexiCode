@@ -1,0 +1,80 @@
+# LexiCode 发布流水线：推送 v* tag 时构建 Windows release 并创建 GitHub Release。
+# 说明：
+# - 产物 zip 根目录包含 lexicode.exe、LICENSE、README.md，包名
+#   lexicode-v<version>-windows-x64.zip，另附同名 .sha256 校验文件。
+# - tag 版本号（v0.1.0 → 0.1.0）必须与 Cargo.toml 的 package version 一致，否则失败。
+# - 不读取任何 secrets、不调用真实 LLM。
+# - 打包逻辑已在本地用 target/release/lexicode.exe 实测；工作流本身尚未在
+#   GitHub Actions runner 上实跑，首次打 tag 后请核对 Release 附件。
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build and publish Windows release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $tagVersion = "${{ github.ref_name }}".TrimStart("v")
+          $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) {
+            Write-Error "Cargo.toml 中找不到 package version"
+            exit 1
+          }
+          $manifestVersion = $match.Matches[0].Groups[1].Value
+          if ($tagVersion -ne $manifestVersion) {
+            Write-Error "tag v$tagVersion 与 Cargo.toml 版本 $manifestVersion 不一致"
+            exit 1
+          }
+
+          $zip = "lexicode-v$tagVersion-windows-x64.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "lexicode-release"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "target\release\lexicode.exe" $stage
+          Copy-Item "LICENSE", "README.md" $stage
+
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$zip.sha256" -Value "$hash  $zip" -Encoding ascii -NoNewline
+
+          Write-Host "Archive: $zip ($((Get-Item $zip).Length) bytes)"
+          Write-Host "SHA256: $hash"
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            lexicode-v*-windows-x64.zip
+            lexicode-v*-windows-x64.zip.sha256
