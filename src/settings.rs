@@ -25,6 +25,8 @@ pub struct Settings {
     pub fixed_size: bool,
     /// 全局热键的显示文本，例如 `Ctrl+Alt+D`（由 `hotkey::normalize_hotkey` 解析与规范化）。
     pub hotkey: String,
+    /// 开机自动启动（写当前用户注册表 Run 项，带 `--minimized` 静默驻留托盘）。
+    pub start_with_windows: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             pinned: false,
             fixed_size: false,
             hotkey: crate::hotkey::DEFAULT_HOTKEY.to_string(),
+            start_with_windows: false,
         }
     }
 }
@@ -175,6 +178,7 @@ mod tests {
         assert_eq!(on_disk.model, DEFAULT_MODEL);
         assert_eq!(on_disk.max_tokens, 1200);
         assert!(!on_disk.thinking);
+        assert!(!on_disk.start_with_windows);
     }
 
     #[test]
@@ -200,23 +204,27 @@ mod tests {
         let defaults = Settings::default();
         assert!(!defaults.pinned);
         assert!(!defaults.fixed_size);
+        assert!(!defaults.start_with_windows);
 
         // 老版本写盘的 settings.json 没有这两个字段，反序列化后应保持关闭。
         let old: Settings =
             serde_json::from_str(r#"{"api_key":"sk-old","model":"deepseek-flash"}"#).unwrap();
         assert!(!old.pinned);
         assert!(!old.fixed_size);
+        assert!(!old.start_with_windows);
         assert_eq!(old.api_key, "sk-old");
 
         // 开启后可以往返。
         let on = Settings {
             pinned: true,
             fixed_size: true,
+            start_with_windows: true,
             ..Settings::default()
         };
         let json = serde_json::to_string(&on).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert!(back.pinned);
         assert!(back.fixed_size);
+        assert!(back.start_with_windows);
     }
 }

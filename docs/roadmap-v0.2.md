@@ -1,8 +1,8 @@
 # LexiCode v0.2 路线图与设计
 
 > 记录用户 2026-12-19 22:32 的新要求（`m01003`）以及 Codex / dsh 商量后的实现方案。
-> 本文只是设计稿：**源码尚未按本文实现**；实现由 Codex 负责，dsh 负责测试与文档同步。
-> 相关文件：`src/main.rs`、`src/app.rs`、`src/settings.rs`、`src/llm.rs`、`src/tts.rs`、`src/wordbook.rs`、`src/capture.rs`、`docs/分工详情单.md` §13。
+> **状态（按 2026-12-19 23:57 源码与 lead 23:57/00:03 同步更新；00:10 复核）**：本文已不是「全部未实现」的设计稿——C-续2（置顶/固定大小）、C-续3（热键可配置）、§6.3 A-续3（GitHub 推送）、D-续4（TXT 导入导出）、托盘常驻/关闭到托盘/开机自启/图标（lead，23:50–23:57）均已落地，且不少实现细节与下面的设计稿不同（各节以「状态」引用标明）；**未实现**：C-续4（单实例/冲突提示/重试/白名单）、C-续1（UI/theme）、C-续5（档位/usage/max_tokens）、C-续6（查询缓存）、D-续2（解释语言）、D-续1（数据目录）、C-续7（音频）、D-续3（i18n）、C-续8（发布），以及 UIA 取词。实现由 Codex/lead 负责，dsh 负责测试与文档同步；源码与本文冲突时以源码与 `docs/ARCHITECTURE.md` 为准。
+> 相关文件：`src/main.rs`、`src/app.rs`、`src/settings.rs`、`src/llm.rs`、`src/tts.rs`、`src/wordbook.rs`、`src/capture.rs`、`src/hotkey.rs`、`src/tray.rs`、`src/autostart.rs`、`docs/分工详情单.md` §13/§13.1、`docs/ARCHITECTURE.md`、`docs/PROMPT.md`。
 
 ## 0. 用户要求（原话要点）
 
@@ -26,7 +26,7 @@
 
 ### 2.1 UI 简洁好看（任务 C-续1）
 
-现状：`src/app.rs` 的 `configure_style()`（L900-913）只设了 `item_spacing`、`button_padding` 与圆角 6，其余用 egui 默认样式；顶栏/底栏是普通面板，查词结果、生词本列表没有卡片层次。
+状态（2026-12-19 23:57 源码）：**未实现（C-续1 待做）**。`configure_style()`（`app.rs:1289-1302`）仍只设 `item_spacing`、`button_padding` 与圆角 6，其余用 egui 默认样式；顶栏/底栏是普通面板，查词结果、生词本列表没有卡片层次；无 `Settings.theme`、无 `src/theme.rs`。顶栏现有「置顶 / 已置顶」按钮与三页签；托盘/自启相关 UI 已落地（见 §2.9）。
 
 设计目标（不改变任何业务流程、不换 GUI 框架）：
 
@@ -46,6 +46,8 @@
 
 ### 2.2 固定窗口 / 置顶（任务 C-续2）
 
+> 状态（2026-12-19 23:57 源码）：**已实现（23:00 真机批次）**。`Settings.pinned` / `fixed_size` 默认 `false`；启动时 `main.rs` 用 `ViewportBuilder::with_window_level` / `with_resizable(!fixed_size)` / `with_maximize_button(!fixed_size)`；`app.rs` 用 `applied_pinned` / `applied_fixed_size` + `apply_window_prefs`（`app.rs:262-289`）发 `WindowLevel` / `Resizable` / `EnableButtons`；顶栏「置顶 / 已置顶」按钮（`toggle_pinned`，`app.rs:307-321`）切换后立即写盘；设置页「窗口」行两个复选框；每帧 `sync_window_frame`（`app.rs:1350`）用 Win32 改样式位兜底（固定大小且最大化时 `SW_RESTORE`）。真机验证（置顶、固定大小、重启保持、旧配置兼容）见 `AGENTS.md` 23:00 记录。残余边界见 `docs/ARCHITECTURE.md` 9.2 第 17 条。
+
 用户说的「固定窗口」两种理解都实现：
 
 1. **置顶**：`Settings.pinned: bool`，默认 `false`，持久化。顶栏图钉按钮切换；启动时按设置应用。实现：`ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if pinned { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }))`；状态栏显示「📌 已置顶」。
@@ -55,6 +57,8 @@
 - 验收：开启置顶后切到别的窗口，LexiCode 仍浮在上面；重启保持；关闭置顶恢复普通窗口；固定大小后鼠标拖边框不能改大小；`cargo test` 全绿。
 
 ### 2.3 热键可自定义（任务 C-续3）
+
+> 状态（2026-12-19 23:57 源码）：**已实现（23:17 交付）**。实际落地与原始设计的差异：`src/hotkey.rs` 提供 `HotkeySpec` / `HotkeySpec::new/to_hotkey/display`、`normalize_hotkey`、`format_hotkey` / `format_hotkey_of`、`describe_register_error`（9 个单测）；只支持修饰键 + A–Z、0–9、F1–F12，**不支持** Space/Tab/Enter/Esc/方向键；**未做**按键录制按钮，也未把管理器搬进独立热键线程/命令通道——`main` 创建 manager 后交给 `LexiCodeApp` 持有，运行期在 UI 线程用 `switch_hotkey` / `apply_hotkey` / `try_switch_hotkey`（`app.rs:371-417, 1248-1287`）先 `unregister` 旧键再 `register` 新键，失败回滚旧键、不写盘；热键监听线程改为**无条件启动**；启动时 `Settings::load()` 把非法/空热键回退默认；设置页「数据与热键」输入 + 「应用」+「当前生效：X」+ 错误红字；状态栏 `hotkey_label` 动态显示（未生效标「（未生效）」）。真机验证（默认键、改 `Ctrl+Shift+F9`、重启保持、旧键失效、非法与占用回滚、旧 JSON 兼容）见 `AGENTS.md` 23:17 记录；残余边界见 `docs/ARCHITECTURE.md` 9.2 第 1 条。
 
 - 新增 `Settings.hotkey: String`，默认 `"Ctrl+Alt+D"`（与现有 `HOTKEY_LABEL` 一致）；旧配置文件缺该字段时用默认值。
 - 新增 `src/hotkey.rs`（`src/lib.rs` 导出），提供纯函数便于测试：
@@ -76,7 +80,9 @@
 
 ### 2.4 热键冲突处理（任务 C-续4）
 
-现状：`main.rs` 里 `GlobalHotKeyManager::new()` 失败只 `eprintln` 后置 `None`；`register` 失败只是 `hotkey_ok=false`，状态栏提示「注册失败（可能被其他程序占用），请手动复制后用『从剪贴板取词』」。
+> 状态（2026-12-19 23:57 源码）：**未实现（C-续4 待做，为 v0.2 下一项）**。当前 `main.rs:30-54` 在 manager 初始化/注册失败时都不退出：初始化失败记 `manager = None` 并 `eprintln!`；注册失败把 `hotkey::describe_register_error` 的中文错误放进 `HotkeyStartup.error`；`app.rs:166-170` 只在状态栏为空时显示热键错误（数据库错误优先）；状态栏右侧显示「热键 X（未生效）」。**没有**「重试注册」提示卡、冲突白名单/结束占用进程、单实例锁；改键可在设置页手动完成（见 §2.3）。托盘/关闭到托盘/开机自启已在 23:50–23:57 落地（见 §2.9），但仍缺单实例与冲突提示。
+
+设计稿写作时的现状：`main.rs` 里 `GlobalHotKeyManager::new()` 失败只 `eprintln` 后置 `None`；`register` 失败只是 `hotkey_ok=false`，状态栏提示「注册失败（可能被其他程序占用），请手动复制后用『从剪贴板取词』」。
 
 按用户要求拆成三层：
 
@@ -105,7 +111,9 @@
 
 ### 2.5 回答档位（简洁/详解）+ usage + max_tokens（任务 C-续5）
 
-现状：`src/llm.rs` 的 `SYSTEM_PROMPT` 固定 553 字符，输出 200–400 字结构化解释；`max_tokens` 默认 1200；响应里的 `usage` 被忽略；没有回答档位。
+> 状态（2026-12-19 23:57 源码）：**未实现**。`src/llm.rs` 仍为 281 行；`SYSTEM_PROMPT`（`llm.rs:9-39`）固定六段、约 553 字符；输出 200–400 字；`max_tokens` 默认仍为 **1200**（不是本设计稿中的 800）；响应 `usage` 被忽略；无 `AnswerStyle` / `Explanation` / `lookups` 表；设置页无「简洁｜详解」切换。以下为设计稿，实现时再由 Codex 按此调整并同步文档/测试。
+
+设计稿写作时的现状：`src/llm.rs` 的 `SYSTEM_PROMPT` 固定 553 字符，输出 200–400 字结构化解释；`max_tokens` 默认 1200；响应里的 `usage` 被忽略；没有回答档位。
 
 - 新增 `Settings.answer_style`：枚举 `AnswerStyle { Compact, Detailed }`，serde 用 `"compact" | "detailed"`，默认 `compact`；旧配置缺字段为 `compact`。
 - `llm.rs`：
@@ -134,6 +142,8 @@
 
 ### 2.6 查询缓存（任务 C-续6）
 
+> 状态（2026-12-19 23:57 源码）：**未实现**。数据库只有 `words` 表（`docs/ARCHITECTURE.md` 5.1）；无 `lookups` / `lookup_cache` 表、无命中统计、无「清除查询缓存」；当前只有生词本命中路径（`start_lookup` 的 `wordbook.find`）。设计与实现要求见下。
+
 目标：生词本之外的常用词也能 0 token 复用；配合档位/模型/prompt 版本失效。
 
 - 新增表（`src/wordbook.rs` 或 `src/cache.rs`）：
@@ -161,7 +171,9 @@
 
 ### 2.7 音频：更好听、更快、可配置（任务 C-续7）
 
-现状：[`src/tts.rs`](D:/FY/src/tts.rs) 每次朗读 spawn `powershell.exe` + `System.Speech`（冷启动 0.3–0.8s、只能用本机 SAPI 语音、`Speaker::stop` 已接 UI、`has_cjk` 决定是否选 en-US 语音）；本机只有 SAPI `Microsoft Huihui Desktop`(zh-CN)/`Microsoft Zira Desktop`(en-US)，没有自然语音包。
+> 状态（2026-12-19 23:57 源码）：**未实现**。`src/tts.rs` 仍为 132 行：每次朗读 spawn `powershell.exe` + `System.Speech`（`CREATE_NO_WINDOW` 不闪控制台；`Speaker::stop` 已接 UI；`Speaker` 内部为 `Arc<SpeechHandle>`，退出时 `Drop` 杀并等待子进程）；`has_cjk` 决定是否选 en-US 语音；无 `Settings.tts_*`、无 WAV/MP3 缓存、无 Edge TTS、无设置页「朗读」分区。以下为设计稿。
+
+设计稿写作时的现状：[`src/tts.rs`](../src/tts.rs) 每次朗读 spawn `powershell.exe` + `System.Speech`（冷启动 0.3–0.8s、只能用本机 SAPI 语音、`Speaker::stop` 已接 UI、`has_cjk` 决定是否选 en-US 语音）；本机只有 SAPI `Microsoft Huihui Desktop`(zh-CN)/`Microsoft Zira Desktop`(en-US)，没有自然语音包。
 
 - **P1 SAPI 音频缓存（先做，零网络依赖）**：
   - 首次朗读某词：PowerShell `SpeechSynthesizer.SetOutputToWaveFile(path)` 生成 WAV 到 `%APPDATA%\LexiCode\audio\<hash>.wav`，随后播放（同一线程/子线程均可）；再次朗读直接播 WAV，不再启动 PowerShell。
@@ -178,6 +190,8 @@
 
 ### 2.8 发布准备（任务 C-续8 / A-续3）
 
+> 状态（2026-12-19 23:57 源码）：**部分完成**。`.gitignore` 已补 `/.lexicode/`、`/audio/`、`/settings.json`、`*.db`、`*.db-shm`、`*.db-wal`（`/lexicode-anki.txt`、`/lexicode-wordbook.txt` 尚未忽略）；仓库已 `git init -b main` 并推送到 `https://github.com/qui-kong-qi/LexiCode`（A-续3 完成；后续有小步提交推送）；`Cargo.toml` 版本仍为 `0.1.0`，`CHANGELOG.md` 已存在；桌面快捷方式 `LexiCode.lnk` 已创建（图标指向稳定路径的 `lexicode.ico`，见 lead 00:03 补充）；**未完成**：`v0.2.0` 版本号、正式 GitHub Release/发布包、安装器、自动更新、签名。CI/Release 工作流已落地但未在 runner 实跑。以下为设计稿。
+
 - `.gitignore` 补：`settings.json`、`*.db`、`.lexicode/`、`audio/`（以及回退目录）；确认 `target/` 已忽略。
 - `Cargo.toml` 版本 `0.1.0`（若继续做就是 `0.2.0`）；`CHANGELOG.md` 的 0.1.0/0.2.0 小节与真实变更一致。
 - A-续3（`git init` + push）仍需用户给仓库名与 GitHub 账号；dsh 不执行 git init。
@@ -185,13 +199,22 @@
 
 ### 2.9 托盘 / 开机自启 / UIA（P2，暂缓）
 
+> 状态（2026-12-19 23:57 源码）：**托盘常驻 + 关闭到托盘 + 开机自启已实现（2026-12-19 23:50–23:57，lead）**；**UIA 取词仍未实现**。实际实现与设计不同：
+> - 托盘用 Win32 原生 `src/tray.rs`（非 `tray-icon` crate）：隐藏窗口类 `LexiCodeTray` + `Shell_NotifyIconW`；左键/双击显示，右键菜单只有「打开 LexiCode」「退出」（无「置顶开关」）；关闭按钮在有托盘时固定隐藏到托盘并 `EmptyWorkingSet`（无「关闭到托盘」设置项，也无「关闭即退出」选项）；`Drop` 移除图标；**未处理 `WM_TASKBARCREATED`**（Explorer 重启后图标不会自动重建，见 `docs/ARCHITECTURE.md` 9.2 第 2 条）。
+> - 开机自启用原生 HKCU Run（`src/autostart.rs`）：写 `"<exe>" --minimized`；设置页「启动」行复选框（`Settings.start_with_windows`，默认 `false`）；`--minimized` 仅在托盘创建成功时让窗口初始隐藏（首帧 `logic()` 调 `hide_to_tray`）。
+> - 图标：`assets/make_icon.py` + `build.rs` 嵌 EXE 图标与 VERSIONINFO + `main.rs` 窗口图标；桌面快捷方式 `LexiCode.lnk` 已创建并指向 `target\release\lexicode.exe`，快捷方式图标已改指向 `%LOCALAPPDATA%\LexiCode\lexicode.ico`（lead 00:03）。
+> - UIA 取词：未实现（仍为模拟 Ctrl+C + 读剪贴板；A-续1/2 的原剪贴板还原与来源提示已落地）。
+> - 单实例/冲突提示卡/重试/换键仍归 C-续4（见 §2.4）；托盘/自启/图标真机记录见 `AGENTS.md` 23:50–23:57。
+
+设计稿原文：
+
 - 托盘：`tray-icon` crate（与 global-hotkey 同生态），菜单：显示主窗口 / 置顶开关 / 退出；关闭窗口是否最小化到托盘做成设置。
 - 开机自启：写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，设置页开关。
 - UIA 取词：按 `docs/uia-research.md` 的 P2 路径（UIA `TextPattern` 优先，Ctrl+C 兜底，失败转手动），本阶段不做。
 
 ## 3. 任务拆分（同步登记进 `docs/分工详情单.md` §13）
 
-Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，见 §4.8。详见 §13 表格：`C-续1` … `C-续8`（Codex），`B-续4` … `B-续6`（dsh）。
+Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，见 §4.8。详见 `docs/分工详情单.md` §13/§13.1：`C-续1` … `C-续9`（Codex/lead），`B-续4` … `B-续6`（dsh）。截至 2026-12-19 23:57：已完成 C-续2（置顶/固定大小）、C-续3（热键可配置）、C-续9（托盘/关闭到托盘/开机自启 + 图标，lead）、D-续4（TXT 导入导出，lead）；待做顺序：C-续4（单实例 + 冲突提示/重试/换键）→ C-续1（UI/theme）→ C-续5（档位/usage/max_tokens）→ D-续2（解释语言）→ C-续6（查询缓存）→ D-续1（数据目录）→ C-续7（音频）→ D-续3（界面 i18n）→ C-续8（发布）；v0.1 老池剩余 UIA 取词。
 
 优先级顺序建议：
 
@@ -206,22 +229,22 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 ## 4. 兼容、测试与验收约定
 
 - `Settings` 新字段全部 `#[serde(default)]`；必须有「旧 JSON（缺新字段）能反序列化」「新 JSON 往返相等」的集成测试。
-- 新字段默认值：`pinned=false`、`fixed_size=false`、`hotkey="Ctrl+Alt+D"`、`answer_style="compact"`、`max_tokens=800`、`tts_engine="sapi"`、`tts_voice=""`、`tts_rate=0`、`tts_cache=true`、`conflict_processes=[]`、`theme="auto"`、`data_dir=""`、`explain_language="zh-CN"`、`ui_language="zh-CN"`。
+- 新字段默认值（**设计目标**；截至 23:57 仅 `pinned=false`、`fixed_size=false`、`hotkey="Ctrl+Alt+D"`、`start_with_windows=false` 已落地，其余尚未实现）：`pinned=false`、`fixed_size=false`、`hotkey="Ctrl+Alt+D"`、`answer_style="compact"`、`max_tokens=800`、`tts_engine="sapi"`、`tts_voice=""`、`tts_rate=0`、`tts_cache=true`、`conflict_processes=[]`、`theme="auto"`、`data_dir=""`、`explain_language="zh-CN"`、`ui_language="zh-CN"`。**已落地字段**及默认值见 `docs/ARCHITECTURE.md` 6.2。
 - 纯函数（热键解析/格式化、提示词按档位生成、缓存 key）优先暴露或单测覆盖；Win32 路径保留真机验证记录（`target/shot-*.png` / 日志）。
 - 每次 Codex 交付一批：dsh 同步 `README.md`、`docs/ARCHITECTURE.md`、`docs/PROMPT.md`、`docs/issues-from-dsh.md`、`CHANGELOG.md`、`CONTRIBUTING.md` 中的功能描述、测试数、行号与 release 体积；随后更新 §11 变更记录。
 - 不在文档/日志中写真实 API Key；新依赖需在 README 或 CHANGELOG 注明用途与许可兼容性。
 
 ## 5. 待用户确认 / 风险
 
-- **GitHub 仓库**：用户已给出 `https://github.com/qui-kong-qi/LexiCode.git`（2026-12-19 22:59；`git ls-remote` 确认可访问且为空），A-续3 可以开始；推送时可能需要本机 GitHub 认证。
+- **GitHub 仓库**：✅ 已解决：仓库 `https://github.com/qui-kong-qi/LexiCode` 已创建并完成首次推送（`main`；A-续3，见 `AGENTS.md`）；后续小步提交推送由 Codex/lead 执行（推送走系统 credential.helper，无需交互；本 agent 未执行 git）。
 - 「固定窗口」已按「置顶 + 固定大小」两种都做；若用户只想要其中一种，可在设置页各自关闭。
 - Edge TTS 是非官方免费接口，可能因微软策略变化失效；已设计为可选引擎 + 自动回退 SAPI，可随时改回纯本机方案。
 - 结束白名单进程不可逆（可能丢失对方未保存数据）：默认空、每次确认、不杀系统进程；若用户不放心，可只保留「提示 + 重试/换键」。
-- 建议先做「热键三件套 + 固定窗口」让用户立刻能用上，再做 UI 美化与省 token；全部完成后跑一次真机验收并同步文档。
+- 优先级已按「热键三件套 + 固定窗口」执行：C-续2、C-续3 已交付，C-续4 尚未开始，建议接着做；UI 美化与省 token 按 §3 顺序；全部完成后跑一次真机验收并同步文档。
 
 ## 6. 追加需求（2026-12-19 22:59）：可修改数据目录 + 基础语言 + GitHub 仓库
 
-用户给出仓库 `https://github.com/qui-kong-qi/LexiCode.git`，并要求「我要可以修改文件目录，基础语言」，同时让我们给建议、与 Codex 合商。以下为设计（**尚未实现**；Codex 认领后按 §3 方式执行，dsh 同步文档/测试）。
+用户给出仓库 `https://github.com/qui-kong-qi/LexiCode.git`，并要求「我要可以修改文件目录，基础语言」，同时让我们给建议、与 Codex 合商。**状态（2026-12-19 23:57 源码）**：§6.3 的 Git/GitHub（A-续3）已完成并推送；§6.1 数据目录可修改（D-续1）与 §6.2 解释语言/界面 i18n（D-续2/D-续3）**均尚未实现**；当前仍为 `%APPDATA%\LexiCode` 固定目录、中文硬编码。以下为设计稿（Codex 认领后按 §3 方式执行，dsh 同步文档/测试）。
 
 ### 6.1 数据目录可修改（任务 D-续1，Codex，P1）
 
@@ -245,7 +268,11 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 - **D-续3 界面语言（i18n，较大，P1/P2）**：`Settings.ui_language: String`，默认 `"zh-CN"`；可选 `"zh-CN"`、`"en-US"`。新增 `src/i18n.rs`（`Lang` 枚举 + `tr(key)`；`src/lib.rs` 导出），把 `app.rs` 的用户可见文案（顶栏/页签/三个页签按钮/设置项/状态栏/占位符/提示）全部换成 key；后端 `llm/capture/wordbook/settings` 的错误字符串可先保留中文（README「已知限制」写明「英文界面下底层错误提示可能仍为中文」）。切换即时重绘并写盘；旧配置缺字段默认中文。dsh 可测 `Lang` 解析/非法回退中文/默认中文/`tr` 关键 key 非空。
 - 若用户心里的「基础语言」另有所指（如查词源/目标语言对、或项目编程语言），以用户补充为准；当前按「解释语言 + 界面语言」实现。
 
-### 6.3 Git / GitHub（任务 A-续3，Codex，立即可做）
+### 6.3 Git / GitHub（任务 A-续3，Codex，✅ 已完成）
+
+> 状态（2026-12-19 23:57）：**已完成**。lead 已 `git init -b main` 并推送首提交 `d8eaead` 到 `https://github.com/qui-kong-qi/LexiCode`（`main`）；之后 Codex/lead 按批次小步提交推送（含 C-续2/3、D-续4、托盘/自启/图标等）；推送走系统 credential.helper，无需交互。`docs/images/` 截图进仓库、`v0.2.0` tag 与 Release 仍待 C-续8。
+
+设计稿写作时的记录：
 
 - 仓库 `https://github.com/qui-kong-qi/LexiCode.git` 已确认可访问且为空（22:59 `git ls-remote` exit 0、无 refs）；本机 git 身份已配置（`Xyjs <3313083790@qq.com>`），没有 credential.helper，`git push` 时可能需要用户完成 GitHub 认证。
 - 建议：`git init -b main`（本机 `init.defaultBranch` 为空，需显式 `-b main`）→ 首提交（`chore: initial import of LexiCode` 或按进度 `feat: ...`）→ `git remote add origin https://github.com/qui-kong-qi/LexiCode.git` → `git push -u origin main`；`.gitignore` 先补 `.lexicode/`、`audio/`、`settings.json`、`*.db`（C-续8，Codex 负责）；不提交 `target/`、Key、数据库。
@@ -253,11 +280,13 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 
 ### 6.4 给用户的建议（与 Codex 合商要点）
 
-1. **先首次推送**：仓库已建好且为空，先 `git init` + push 让远端有代码，防本机丢失；v0.2 完成后再发 `v0.2.0` Release。
+> 状态（23:57）：第 1 条（首次推送）已完成；第 4 条（截图进仓库）待 C-续8；第 2/3/5/6/7 条仍为后续方向。
+
+1. **先首次推送**（✅ 已完成）：仓库已建好且为空，先 `git init` + push 让远端有代码，防本机丢失；v0.2 完成后再发 `v0.2.0` Release。
 2. **数据目录**：默认 `%APPDATA%\LexiCode` 够用，可改到 D 盘/同步盘便于备份；迁移一律「复制不删」+ 提供「打开数据目录」「打开设置文件」按钮；`settings.json` 保持固定位置并写进文档；`LEXICODE_DATA_DIR` 支持绿色版/多开。
 3. **语言**：先做解释语言（立刻有用，改动小），再做界面英文 i18n；prompt 里语言与档位正交，缓存 key 要含语言。
 4. **截图进仓库**：README 有截图小节但 `target/` 不入库；把 3–5 张代表性截图放 `docs/images/` 并在 README 引用。
-5. **发布后体验**：托盘常驻（关窗最小化到托盘，配合热键取词）、开机自启、安装包（NSIS/MSI）；热键冲突已有「重试/换键」，后续可加托盘菜单换键。
+5. **发布后体验**：托盘常驻（关窗最小化到托盘，配合热键取词）、开机自启、安装包（NSIS/MSI）；热键冲突处理（单实例、重试/换键提示卡）仍待 C-续4，后续可加托盘菜单换键。
 6. **数据安全**：数据目录放同步盘时提醒 `settings.json` 里的 Key 是明文（DPAPI 加密可作 P3）；加「打开设置文件」便于手动编辑备份。
 7. **工程**：每个 C-续/ D-续任务完成后 dsh 立即同步文档/测试，避免文档再次落后源码；CI 已配 fmt/clippy/test/release。
 
@@ -265,19 +294,21 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 
 用户原话（`m01208`）：「我怎么启动，要有快捷方式，exe桌面文件，导入出新增txt，接着codex继续」。
 
-- **启动 / 桌面快捷方式**：lead 已处理（记录见 `docs/分工详情单.md` §11）。桌面 `C:\Users\ww\Desktop\LexiCode.lnk` → `D:\FY\target\release\lexicode.exe`（工作目录 `D:\FY`，图标取 exe），已实际启动验证：窗口标题 `LexiCode`，正常关闭。exe 本体即 `D:\FY\target\release\lexicode.exe`（11,677,696 B，23:17:36 构建），以后 Codex 重新 `cargo build --release` 后快捷方式自动指向新版，无需重建快捷方式。
-- **本任务（D-续4）**：生词本页在现有 CSV / Anki 之外新增 **TXT 导入 / 导出**。用户桌面已有一份 `C:\Users\ww\Desktop\wordbook.txt`（82 行，`词条<TAB><TAB>中文释义`，创建于 2026-12-16，应是用户旧词典工具导出的生词表，见 §7.2），导入必须直接能读它。
+- **启动 / 桌面快捷方式**：lead 已处理（记录见 `docs/分工详情单.md` §11）。桌面快捷方式 `LexiCode.lnk` 指向构建产物 `target\release\lexicode.exe`（工作目录为仓库根），已实际启动验证：窗口标题 `LexiCode`，正常关闭；**00:03 lead 补充**：快捷方式图标已改指向稳定路径 `%LOCALAPPDATA%\LexiCode\lexicode.ico`（`lexicode.ico` 69,883 B），exe 重建后图标不再随路径变化。exe 大小随构建变化（23:50:05 为 11,804,160 B、23:57:45 重新生成，之后未再重建），快捷方式自动指向新版，无需重建。
+- **本任务（D-续4，✅ 已完成 2026-12-19 23:48）**：生词本页在现有 CSV / Anki 之外新增 **TXT 导入 / 导出**。用户桌面已有一份 `wordbook.txt`（82 行，`词条<TAB><TAB>中文释义`，创建于 2026-12-16，应是用户旧词典工具导出的生词表，见 §7.2），导入必须直接能读它（实测已导入 82 条且导出再导入无损，见 §7.4）。
 
 ### 7.1 目标与范围
 
 只动生词本页与 `wordbook.rs`，不碰查词 / TTS / 热键 / 设置。
 
-- `src/wordbook.rs`：`Wordbook::export_txt(&self, path: &Path) -> Result<usize>`、`import_txt(&self, path: &Path) -> Result<usize>`、`import_txt_str(&self, text: &str) -> Result<usize>`（与 `import_anki` / `import_anki_str` 同风格；`import_txt` 读 UTF-8 文本）。
-- `src/app.rs`：`WordbookAction` 增加 `ImportTxt` / `ExportTxt`；生词本页按钮排成「导入 CSV」「导入 Anki」「导入 TXT」「导出 CSV」「导出 Anki」「导出 TXT」「停止朗读」（`horizontal_wrapped` 会自动换行，560×720 下不要溢出）。文件对话框：导入 `add_filter("文本文件", &["txt", "tsv"])`；导出 `add_filter("文本文件", &["txt"])` + `set_file_name("lexicode-wordbook.txt")`。状态栏：成功「已从 TXT 导入 {n} 条」「已导出 {n} 条到 TXT」；失败「导入 TXT 失败：{e}」「导出 TXT 失败：{e}」（与现有 CSV/Anki 文案风格一致）。
-- 顺带修一处误导：`src/app.rs:865` 的「导入 CSV」过滤器是 `add_filter("CSV 文件", &["csv", "txt"])`，用户选中 `wordbook.txt` 会走 CSV 解析（按逗号切，整行变成一个词条），应改为只 `&["csv"]`；`.txt` 归「导入 TXT」。「导入 Anki」保持 `&["txt", "tsv"]` 不动。
+- `src/wordbook.rs`：`Wordbook::export_txt(&self, path: &Path) -> Result<usize>`、`import_txt(&self, path: &Path) -> Result<usize>`、`import_txt_str(&self, text: &str) -> Result<usize>`（与 `import_anki` / `import_anki_str` 同风格；`import_txt` 读 UTF-8 文本）。✅ 已按此落地，另含辅助 `txt_block_term` / `is_txt_comment` / `parse_txt_rows` / `parse_txt_blocks` / `join_txt_block_body` / `parse_txt_lines`；实际签名与行为见 `src/wordbook.rs` 与 `docs/ARCHITECTURE.md` 5.5。
+- `src/app.rs`：`WordbookAction` 增加 `ImportTxt` / `ExportTxt`；生词本页按钮排成「导入 CSV」「导入 Anki」「导入 TXT」「导出 CSV」「导出 Anki」「导出 TXT」「停止朗读」（`horizontal_wrapped` 会自动换行，560×720 下不要溢出）。文件对话框：导入 `add_filter("文本文件", &["txt", "tsv"])`；导出 `add_filter("文本文件", &["txt"])` + `set_file_name("lexicode-wordbook.txt")`。状态栏：成功「已从 TXT 导入 {n} 条」「已导出 {n} 条到 TXT」；失败「导入 TXT 失败：{e}」「导出 TXT 失败：{e}」（与现有 CSV/Anki 文案风格一致）。✅ 已落地（按钮顺序一致，`app.rs:810-832`/`916-987`）。
+- 顺带修一处误导：`src/app.rs:865` 的「导入 CSV」过滤器是 `add_filter("CSV 文件", &["csv", "txt"])`，用户选中 `wordbook.txt` 会走 CSV 解析（按逗号切，整行变成一个词条），应改为只 `&["csv"]`；`.txt` 归「导入 TXT」。「导入 Anki」保持 `&["txt", "tsv"]` 不动。✅ 已修正（现在导入 CSV 只认 `csv`，导入 Anki/TXT 为 `txt`/`tsv`）。
 - 归一化：与 CSV/Anki 一致，只 `trim()`，不调用 `term::normalize_term`（保留词条原样）；空词条跳过；重复词条按 `upsert` 语义覆盖（后出现的赢）；返回成功条数。
 
 ### 7.2 TXT 导入：自动识别 3 种文本（按文件内容判断，不靠扩展名）
+
+> 状态：**已实现**（`parse_txt_rows` 通过整份文件是否出现块标记决定模式；`import_txt_str` 去 BOM、按 `lines()` 去 `\r`）。以下规则与 23:57 源码一致；残余边界见 `docs/ARCHITECTURE.md` 9.2 第 9 条。
 
 统一预处理：UTF-8（容忍 BOM）、按 `lines()` 切行、去掉行尾 `\r`。若文件里**至少有一行** trim 后匹配块标记 `^=== .+ ===$` → 按「块格式」解析；否则按「行格式」解析。
 
@@ -289,18 +320,20 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 
 ### 7.3 TXT 导出（块格式，人类可读 + 可重新导入）
 
+> 状态：**已实现**（`export_txt`，`wordbook.rs:238-266`）。
+
 - 文件头两行：`# LexiCode 生词本 TXT v1` 与 `# 格式：每个词条以「=== 词条 ===」开头，其后到下一个标记之前是解释（Markdown），可直接编辑后再导入。`（`# ` 注释在导入时忽略）。
 - 词条顺序同 `self.list()`（`updated_at DESC`）；每个词条：`=== 词条 ===` 单独一行，下面紧跟 explanation 原文（去首尾空白；内部行保留；空解释则没有正文行），词条之间空一行。
-- 转义：解释里若某行（trim 后）匹配 `^=== .+ ===$`，导出时行首加 `\`；导入时对应去掉。词条本身不会含换行；导出前仍把 `term` 里的 `\t`/`\n`/`\r` 替换为空格（与 `export_anki` 一致）。
+- 转义（已实现）：解释里若某行（trim 后）匹配 `^=== .+ ===$` **或以 `\` 开头**，导出时行首加一个 `\`；导入时对应去掉一个 `\`。词条本身不会含换行；导出前仍把 `term` 里的 `\t`/`\n`/`\r` 替换为空格（与 `export_anki` 一致）。
 - 行尾 LF，UTF-8 无 BOM；返回条数。TXT 不保存 `created_at`/`updated_at`（与 CSV 不同），重新导入会刷新 `updated_at`；文档写清。
 
 ### 7.4 验收
 
-- 单元测试（`wordbook.rs` 内，Codex）：块格式导出→导入解释 `==` 相等、解释含空行/标题/`===` 行转义、TSV 双 tab（复用用户 `wordbook.txt` 样例）、`# ` 注释跳过但 `#define` 保留、纯词表、导出排序与条数。
-- 集成 / 真机（Codex + dsh）：生词本页出现「导入 TXT」「导出 TXT」；用桌面的 `wordbook.txt` 走「导入 TXT」导入 82 条（抽查 `remove` 的解释是 `移除  动词: 删除; …`）；导出 TXT 再导入不重复 / 解释不变（同词条覆盖）；`cargo test` / `fmt --check` / `clippy -D warnings` / `cargo build --release` 全绿；README / CHANGELOG / ARCHITECTURE 由 dsh 同步（B-续4）。
-- dsh 侧：Codex 在 §11 写清 API 名与格式后，dsh 在 `tests/` 补集成测试（B-续5）。
+- 单元测试（`wordbook.rs` 内，✅ 已落地 5 个 TXT 单测，wordbook 合计 14 个）：块格式导出→导入解释 `==` 相等、解释含空行/标题/`===` 样行转义、TSV 双 tab（复用用户 `wordbook.txt` 样例）、`# ` 注释跳过但 `#define` 保留、纯词表、重复导入覆盖与 CRLF。
+- 集成 / 真机（✅ 2026-12-19 23:48–00:03）：生词本页出现「导入 TXT」「导出 TXT」；真实桌面 `wordbook.txt`（82 行）经 `Wordbook::import_txt` 实测导入 82 条（`remove` 解释含「移除  动词: 删除; …」），`export_txt` 再 `import_txt` 后 `term+explanation` 一致（无损）；`tests/txt_integration.rs` 6 例（TSV / 块格式 / 纯词表 / 覆盖 / 转义 / 缺失文件）；`cargo test` 91 passed（51 单元 + 40 集成）、`fmt --check`、`clippy -D warnings`、`cargo build --release` 全绿（lead/Codex 报告；本 agent 未运行 cargo）；README / CHANGELOG / ARCHITECTURE 由 readme-docs / arch-docs 同步（B-续4，已完成）。注意：`tests/tmp_txt_real.rs` 是上述真机验证的临时测试文件，00:01 仍在 `tests/` 且未 `#[ignore]`，00:09 复核已不在 `tests/`（见 `docs/ARCHITECTURE.md` 9.1）。
+- dsh 侧：Codex 在 §11 写清 API 名与格式后，dsh 在 `tests/` 补集成测试（B-续5）；`tests/txt_integration.rs`（6 例）已由 lead/Codex 落地，临时文件 `tests/tmp_txt_real.rs` 00:09 复核已不在 `tests/`。
 
 ### 7.5 任务登记
 
-- 任务 **D-续4（TXT 导入导出，Codex，P0 用户点名）**：写 `src/wordbook.rs`（`import_txt` / `export_txt`）、`src/app.rs`（`WordbookAction` 两个变体、按钮、对话框、状态文案、CSV 过滤器修正）；`src/lib.rs` 无需改（`Wordbook` 已导出）。建议**优先于 C-续4**（用户说「接着 codex 继续」，先交付马上要用的导入功能；C-续4 紧随其后）。请 Codex 在 `docs/分工详情单.md` §13.1 登记 D-续4 并更新执行顺序；dsh 只追 §11 行，不改 §13 表。
-- 用户桌面 `wordbook.txt` 共 82 行（每行恰好 2 个 tab：`词条\t\t释义`；无空行、无表头），2026-12-16 创建，按 §7.2 规则 2 应导入 82 条。
+- 任务 **D-续4（TXT 导入导出，Codex，P0 用户点名；✅ 已完成 2026-12-19 23:48，lead/Codex 实现）**：写 `src/wordbook.rs`（`import_txt` / `export_txt`）、`src/app.rs`（`WordbookAction` 两个变体、按钮、对话框、状态文案、CSV 过滤器修正）；`src/lib.rs` 无需改（`Wordbook` 已导出）。原计划**优先于 C-续4**（用户说「接着 codex 继续」，先交付马上要用的导入功能；C-续4 紧随其后）；**D-续4 已完成，C-续4 尚未开始**。`docs/分工详情单.md` §13.1 已登记 D-续4；dsh 只追 §11 行，不改 §13 表。
+- 用户桌面 `wordbook.txt` 共 82 行（每行恰好 2 个 tab：`词条\t\t释义`；无空行、无表头），2026-12-16 创建，按 §7.2 规则 2 应导入 82 条。**00:03 lead 确认已实测导入 82 条且 `export_txt` 再导入无损**；该验证用的临时测试 `tests/tmp_txt_real.rs` 00:01 仍在，00:09 复核已不在 `tests/`。

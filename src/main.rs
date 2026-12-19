@@ -4,6 +4,7 @@
 //! OpenAI-compatible LLM.
 
 use lexicode::app::{self, HotkeyStartup};
+use lexicode::autostart;
 use lexicode::hotkey;
 use lexicode::settings::Settings;
 
@@ -13,6 +14,10 @@ use global_hotkey::GlobalHotKeyManager;
 fn main() -> eframe::Result<()> {
     // 窗口置顶 / 固定大小 / 热键都由 settings.json 决定（顶栏「置顶」按钮与设置页保存后会热更新）。
     let startup = Settings::load();
+    // 开机自启动时带 `--minimized`：启动后只驻留托盘，不弹主窗口。
+    let start_hidden = std::env::args()
+        .skip(1)
+        .any(|arg| arg == autostart::MINIMIZED_ARG);
 
     // 热键：配置里空/非法时 `Settings::load` 已经回退默认值，这里再解析一次拿到 (mods, code)。
     let spec = hotkey::normalize_hotkey(&startup.hotkey).unwrap_or_default();
@@ -60,6 +65,12 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([560.0, 720.0])
             .with_min_inner_size([460.0, 560.0])
             .with_title("LexiCode")
+            // 窗口 / 任务栏图标；由 `assets/make_icon.py` 生成（64×64 RGBA）。
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("../assets/icon-64.rgba").to_vec(),
+                width: 64,
+                height: 64,
+            })
             .with_resizable(!startup.fixed_size)
             // 固定大小时连最大化按钮一起去掉（运行期切换由 app.rs 的 EnableButtons + sync_window_frame 补）。
             .with_maximize_button(!startup.fixed_size)
@@ -67,7 +78,8 @@ fn main() -> eframe::Result<()> {
                 egui::WindowLevel::AlwaysOnTop
             } else {
                 egui::WindowLevel::Normal
-            }),
+            })
+            .with_visible(!start_hidden),
         centered: true,
         ..Default::default()
     };
@@ -75,6 +87,12 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "LexiCode",
         options,
-        Box::new(move |cc| Ok(Box::new(app::LexiCodeApp::new(cc, hotkey_startup)))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::LexiCodeApp::new(
+                cc,
+                hotkey_startup,
+                start_hidden,
+            )))
+        }),
     )
 }

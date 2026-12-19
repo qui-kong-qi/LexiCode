@@ -1,59 +1,67 @@
 # Changelog
 
-本文档记录 LexiCode 的重要变更。
+本文件记录 LexiCode 的显著变更。
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。项目当前尚未发布首个正式版本；本文件不虚构发布日期与版本号，正式发布时再把「未发布」替换为实际版本与日期。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。当前仓库尚未发布正式版本（没有已发布的 GitHub Release，也没有预编译安装包）；下面 `0.1.0` 小节为**未发布**的开发中版本，内容可能随开发继续调整。
 
-## [0.1.0] - 未发布（Unreleased）
+## [0.1.0] - 未发布
 
-首个开发版本，对应 `Cargo.toml` 中的 `package.version = "0.1.0"`。尚未打 tag、未创建 GitHub Release，也没有已发布的预编译包或安装包；目前需要从源码构建（见 [README.md](README.md)）。
-
-本节的「修复」记录的是 0.1.0 开发期间发现并已落地的缺陷修复，不代表已发布版本之间的差异；尚未处理的问题列在「已知限制」。
+> 对应状态：`main` 分支源码；本地开发记录 2026-12-20 00:01：`cargo test` **91 passed**（51 单元 + 40 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo build --release` 通过（release exe 11,804,160 字节，当前产物文件时间 2026-12-19 23:57:45）。最新一批功能（TXT 导入导出、应用图标、系统托盘与开机自启动）已在本机真机验证：TXT 解析/往返用真实 `wordbook.txt` 验证（原生文件对话框未逐一点击）、图标已嵌入 exe 与快捷方式、关闭到托盘/`--minimized`/隐藏态热键恢复与开机自启动注册表往返通过（详见 [README.md](README.md) 的「项目状态」）。CI 在最近一次已推送提交 `1d804da` 上运行成功，本地新改动提交后结果待核实；Release 工作流已配置但尚未发布，仓库尚无已发布的 Release。
 
 ### 新增
 
-- **产品形态**：面向 Windows 10/11 的桌面词典 + 编程术语解释器，使用 Rust 与 eframe/egui（0.38）编写，采用 MIT License（见 [LICENSE](LICENSE)）。
-- **标识符拆分**：本地按 camelCase、snake_case、kebab-case 与连续大写缩写边界拆分标识符，例如 `getUserById` → `get / User / By / Id`、`XMLHttpRequest` → `XML / Http / Request`、`HTTPServer` → `HTTP / Server`；输入框下方展示拆分结果，查词时把「标识符拆分推测」随词条一起发给模型。
-- **词条规范化与长度限制**：去掉词条首尾空白与常见标点（含全角标点），热键取词与剪贴板取词只取第一行非空文本；词条上限 200 字符。
-- **LLM 解释**：调用 OpenAI 兼容的 `/chat/completions`，请求**非流式**（`stream: false`）；默认 `base_url = https://api.deepseek.com`、`model = deepseek-flash`，可以是 DeepSeek 或任意兼容服务；固定系统提示词要求用简体中文按「一句话、词义、拆分、编程语境、作用与场景、易混与示例」六节 Markdown 输出；`base_url` 末尾带不带 `/chat/completions` 均可；连接超时 15 秒、总超时 120 秒；接口返回非 2xx 时显示 `接口返回 <状态码>：<错误信息>`（错误信息尝试解析常见 JSON 字段并截取前 300 字符）。
-- **深度思考（thinking）可选开关**：新增设置项 `thinking`（默认 `false`）与设置页「思考模式」复选框。仅当 Base URL 去掉首尾空白并转小写后包含 `://api.deepseek.com` 或以 `api.deepseek.com` 开头时，请求体才发送 `thinking: {"type": "enabled" | "disabled"}`；其它 OpenAI 兼容端点完全不发送该字段。若接口返回 400/422 且响应体提到 `thinking`，会自动去掉该字段重试一次；「保存并测试连接」的最小请求同样遵循该逻辑。
-- **输出截断提示**：`finish_reason` 为 `length` 时，若内容非空，照常显示已生成内容并在解释末尾追加「⚠️ 输出达到 max_tokens 上限，可能被截断：把设置里的 max_tokens 调大后点「重新解释」。」；若内容为空，则报错并提示 `finish_reason` 与调大 `max_tokens`。
-- **配置**：设置保存在 `%APPDATA%\LexiCode\settings.json`（`APPDATA` 缺失时依次回退到 `%USERPROFILE%\.lexicode`、`$HOME/.lexicode`、当前目录下 `.lexicode`）；字段包括 `api_key`、`base_url`、`model`、`max_tokens`（默认 1200，滑块 200–4000）、`temperature`（默认 0.2，滑块 0.0–1.5）、`auto_save`（默认 `false`）、`thinking`（默认 `false`）。环境变量 `DEEPSEEK_API_KEY` 仅在 `settings.json` 的 `api_key` 为空或空白时兜底。`base_url`、`model` 为空或空白时，启动加载与保存都会回填默认值。设置页支持保存、恢复默认（不自动保存）与「保存并测试连接」（发送 `max_tokens: 1`、内容为 `ping` 的最小请求）。
-- **SQLite 生词本**：数据库位于 `%APPDATA%\LexiCode\wordbook.db`；表结构为 `words(id, term, explanation, created_at, updated_at)`，`term` 唯一且大小写不敏感（`COLLATE NOCASE`，按 SQLite 规则主要覆盖 ASCII）；时间戳为本地时间 `YYYY-MM-DD HH:MM:SS`；同词条再次保存会更新解释、不重复新增；按最近更新时间倒序展示；支持按词条搜索、查看、朗读、删除。数据库无法打开时，本次会话回退到内存库并在状态栏提示。
-- **CSV / Anki 导入导出**：CSV 为 UTF-8、带表头 `term,explanation,created_at,updated_at`；Anki 为制表符分隔的纯文本（导出含 `#separator:tab`、`#html:true`、`#columns:Word<TAB>Explanation`，解释中的换行转为 `<br>`），可用于 Anki 的「Notes in Plain Text」导入。导入/导出通过文件选择对话框操作，默认文件名 `lexicode-wordbook.csv`、`lexicode-anki.txt`；导入时相同词条更新解释、不新增重复项。
-- **Windows TTS 朗读**：通过 PowerShell 调用系统自带的 `System.Speech`（SAPI），不依赖额外语音 SDK；以 `CREATE_NO_WINDOW` 启动 PowerShell，不闪控制台窗口。仅朗读当前词条，标识符按拆分后的单词读出（`getUserById` → `get User By Id`）；不含中文的文本优先尝试 `en-US` 语音，找不到时由系统默认语音读出；开始新朗读会打断上一次；程序退出时会终止仍在朗读的子进程。
-- **全局热键 `Ctrl+Alt+D` 取词**：在任意应用选中文本后按热键，程序模拟 `Ctrl+C` 并等待剪贴板更新（500 毫秒超时）后读取文本；取词完成后自动把 LexiCode 窗口从最小化/后台恢复、显示并聚焦到前台（在 `Ctrl+C` 发出之后执行，避免抢走当前应用的焦点）。也支持不发送按键、直接读取剪贴板的「从剪贴板取词」。热键管理器初始化或注册失败时，程序仍会正常打开窗口并在状态栏提示。
-- **界面与交互**：查词 / 生词本 / 设置三个页签；后台线程 + `mpsc` channel，查询期间界面不阻塞；查词页提供「解释 / 查询中…」、朗读、加入生词本、重新解释（强制跳过生词本缓存）、复制解释（Markdown 原文）、从剪贴板取词与状态栏；生词本页每条记录提供查看、朗读、删除；Markdown 渲染支持 `#`/`##`/`###` 标题、无序列表、行内粗体与行内代码；默认窗口 560×720、最小 460×560，release 构建隐藏控制台窗口。
-- **测试与工程**：单元测试 24 个（`app` 4、`llm` 7、`term` 5、`wordbook` 8）与集成测试 34 个（`tests/term_integration.rs` 10、`tests/wordbook_integration.rs` 12、`tests/settings_integration.rs` 6、`tests/regression_integration.rs` 6），全部离线、不调用真实 LLM 或读取真实 `%APPDATA%` 数据。回归集成测试覆盖：CSV 导出再导入解释完全相等（`==`）与多次往返稳定、`word`/`term` 数据行保留、Anki 保留 `#define`/`#include` 并跳过 6 个元信息头、`Settings.thinking` 序列化与默认 `false`、旧 `settings.json`（无 `thinking` 字段）反序列化。本地 `cargo test --locked` 实测 58 passed，`cargo fmt --all -- --check` 与 `cargo clippy --locked --all-targets -- -D warnings` 通过。
-- **CI 与发布工作流**：新增 `.github/workflows/ci.yml`（`windows-latest` 上执行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`，不读取 secrets）与 `.github/workflows/release.yml`（推送 `v*` tag 时校验版本并打包 `lexicode-v<version>-windows-x64.zip` 与同名 `.sha256`）。**两个工作流尚未在 GitHub runner 实跑。**
-- **开源与文档**：新增中文 [README.md](README.md)（定位、功能、配置、使用说明与已知限制）、[CONTRIBUTING.md](CONTRIBUTING.md)、GitHub Issue 模板（Bug 报告 / 功能建议）、`docs/ARCHITECTURE.md`、`docs/PROMPT.md`、`docs/uia-research.md`（Windows UI Automation 取词调研，仅调研未实现）与 `docs/issues-from-dsh.md`（问题核对与交接记录）。
+- **查词与 AI 解释**：OpenAI 兼容 `/chat/completions` 客户端（非流式，`stream: false`；默认 Base URL `https://api.deepseek.com`，默认模型 `deepseek-flash`），支持任意 OpenAI 兼容端点；系统提示词要求简体中文、严格六节 Markdown 结构（一句话、词义、拆分、编程语境、作用与场景、易混与示例）；词条最长 200 字符；支持「保存并测试连接」（`max_tokens: 1` 的最小请求）；接口错误信息解析为可读中文提示。
+- **标识符拆分与词条规范化**：按分隔符、camelCase 与连续大写缩写边界拆分（`getUserById`、`XMLHttpRequest`、`HTTPServer`、`snake_case_name`、`kebab-case-name` 等），结果以标签展示并作为「拆分推测」随提示词发给模型；输入与取词会去掉首尾空白与常见标点，并保留泛型尖括号（`Vec<T>`、`Option<Vec<T>>`、`HashMap<String, Vec<u8>>`、`a < b`、`x >= y` 保持原样；`<Vec<T>>` → `Vec<T>`、`<div>` → `div`）；TTS 朗读形式按拆分结果拼接（`getUserById` → `get User By Id`）。
+- **深度思考（thinking）开关**：设置页「思考模式」，默认关闭；可对 DeepSeek 官方接口发送 `thinking` 字段（开启 `{"type":"enabled"}`、关闭 `{"type":"disabled"}`），其它兼容端点完全不带；官方接口以 400/422 拒绝该字段且错误提到 `thinking` 时自动去掉并重试一次；`ping` 测试请求同样遵循该开关。
+- **输出截断保护**：当 `finish_reason` 为 `length` 时保留已生成内容并在解释末尾追加 ⚠️ 提醒，建议调大 `max_tokens` 后「重新解释」；成功返回但内容为空时给出带 `finish_reason` 的错误提示。
+- **本地配置**：`%APPDATA%\LexiCode\settings.json`，字段包括 `api_key`、`base_url`、`model`、`max_tokens`、`temperature`、`auto_save`、`thinking`、`pinned`、`fixed_size`、`hotkey`、`start_with_windows`；`base_url` 末尾带不带 `/chat/completions` 均可；缺少字段按默认值补齐、未知字段忽略；空 `base_url`/`model` 自动回填默认值；非法 `hotkey` 回退 `Ctrl+Alt+D`；旧版 `settings.json` 无新字段时可直接加载。
+- **API Key 环境变量兜底**：`settings.json` 的 `api_key` 为空时读取 `DEEPSEEK_API_KEY`；该兜底 Key 只在本次运行使用、保存设置时不会写入 `settings.json`，设置页会显示对应提示；用户手填的 Key 照常明文保存。
+- **SQLite 生词本**：本地 `%APPDATA%\LexiCode\wordbook.db`，字段 `term`（唯一、大小写不敏感，主要覆盖 ASCII）、`explanation`、`created_at`、`updated_at`；同一词条再次保存更新解释并刷新更新时间；按更新时间倒序列表；支持按词条搜索、查看、朗读、删除；自动加入生词本（`auto_save`）可选；数据库打开失败时回退内存临时库并在状态栏提示。
+- **CSV 导入导出**：导出带表头 `term,explanation,created_at,updated_at`；导入识别本程序导出的 4 列格式（时间列不并入解释），也兼容简单的两列清单；表头仅在第一行识别，`word`/`term` 等数据行照常导入。
+- **Anki 文本导入导出**：制表符分隔的纯文本（`#separator:tab`、`#html:true`、`#columns:Word<TAB>Explanation`），可直接用于 Anki 的 "Notes in Plain Text" 导入；导出时转义词条与解释中的制表符/换行（词条替换为空格、解释换行转 `<br>`）；导入只跳过 6 种已知元信息头（`#separator:`、`#html:`、`#columns:`、`#notetype:`、`#deck:`、`#tags:`），保留 `#define`、`#include` 等 `#` 词条，并把 `<br>`/`<br/>`/`<br />` 还原为换行。
+- **TXT 导入导出**：可读、可手工编辑的块格式（`=== 词条 ===` 分块 + Markdown 解释，文件头两行 `#` 注释，块内以 `\` 或似块标题行自动转义），默认文件名 `lexicode-wordbook.txt`；导入自动识别 block、`词条<TAB>解释`（含桌面 `词条<TAB><TAB>解释` 写法）与每行一个词三种格式，兼容 CRLF 与 BOM；相同词条更新解释、不重复新增；生词本页新增「导入 TXT」「导出 TXT」按钮。
+- **Windows TTS 朗读**：通过 PowerShell 调用系统 `System.Speech`（SAPI）朗读当前词条，不依赖额外语音 SDK；使用 `CREATE_NO_WINDOW` 启动子进程，不闪控制台；非中文文本优先尝试 `en-US` 语音；开始新朗读会打断上一次；查词页与生词本页均提供「停止朗读」按钮；朗读成功给出「正在朗读「…」」状态反馈；程序退出（`Speaker` 释放）时终止仍在朗读的子进程。
+- **全局热键取词**：默认 `Ctrl+Alt+D`，等待修饰键松开（最多 800 毫秒）后模拟 `Ctrl+C`、等待剪贴板更新并读取，只取第一行非空文本并截断到 200 字符；`--minimized`/托盘隐藏/最小化状态下仍可用；取词完成后恢复并置前主窗口（Windows 上通过 Win32 API：按标题 `LexiCode` 查找窗口、`IsIconic`/`ShowWindow`/`SetForegroundWindow`，非 Windows 不自动恢复）；取到选区后把操作前的剪贴板**纯文本**写回，没选到内容时沿用原剪贴板并在状态栏提示「没有取到选区，已沿用剪贴板内容「…」」。
+- **全局热键可配置**：设置页「数据与热键」支持输入组合并「应用」立即切换（失败回滚旧键并提示），也支持保存时切换；规则：修饰键 `Ctrl`/`Alt`/`Shift`/`Win`（兼容 `Control`/`Option`/`Super`/`Meta`/`Cmd`/`Windows`），主键 `A–Z`、`0–9`、`F1–F12`，至少一个修饰键且恰好一个主键；大小写/空格/修饰键顺序无关，显示顺序固定 `Ctrl → Alt → Shift → Win`；注册失败、管理器初始化失败或配置非法（回退默认后仍失败）时窗口照常打开，并在状态栏/设置页提示，可在设置页换组合重试。
+- **从剪贴板取词**：直接读取当前剪贴板第一行非空文本并查询，不发送按键；剪贴板为空时给出提示。
+- **系统托盘与后台驻留**（Windows）：关闭主窗口不退出而是隐藏到托盘（不占任务栏）；单击/双击托盘图标或右键菜单「打开 LexiCode」恢复窗口，右键「退出」真正结束进程；隐藏时调用 `EmptyWorkingSet` 把工作集换出物理内存以降低后台占用；隐藏期间 eframe 不跑界面帧，热键与托盘操作通过事件循环恢复；托盘创建失败（或非 Windows）时降级为关闭窗口即退出。
+- **开机自动启动**（Windows）：设置页「启动」行「开机自动启动（静默到托盘）」（默认关闭），保存时写入/删除当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值（`"<exe>" --minimized`，无需管理员权限）；`--minimized` 启动时首帧后隐藏主窗口、只驻留托盘；注册表操作失败会在状态栏提示；旧配置无该字段按 `false` 处理。
+- **窗口置顶与固定大小**：设置项 `pinned`、`fixed_size`（默认关闭，缺字段走默认）；顶栏「置顶 / 已置顶」按钮可立即切换并写盘；固定大小会禁用缩放边框与最大化按钮（固定时若窗口已最大化会先还原）；启动时与运行中都会应用，并用 Win32 样式位兜底。
+- **应用图标**：`assets/make_icon.py`（Pillow，蓝紫→天蓝渐变圆角方块 + 白色「A 文」）生成 1024 母版，输出 `assets/lexicode.ico`（16–256 多尺寸）、`assets/lexicode-256.png` 与 `assets/icon-64.rgba`；窗口/任务栏图标使用 `icon-64.rgba`（`with_icon`）；`build.rs` 调用 Windows SDK 的 `rc.exe` 把 `lexicode.ico` 与 VERSIONINFO（0.1.0）编译进 exe，使桌面快捷方式、任务栏与托盘显示应用图标；找不到 `rc.exe` 或非 MSVC 工具链时仅打印 `cargo:warning` 并跳过。
+- **界面与窗口行为**：顶部「设置 / 生词本 / 查词」页签；后台线程 + channel 执行查词，同时只处理一个查询；Markdown 渲染支持三至一级标题、无序列表、行内粗体与行内代码；复制解释（Markdown 原文）；状态栏显示最近状态/错误与当前热键（未生效时注明）；空状态引导；窗口标题 `LexiCode`，默认 560×720、最小 460×560、居中；支持以 `--minimized` 静默启动。
+- **项目工程与文档**：新增 `src/lib.rs` 供集成测试复用；`src/main.rs` 改为调用 `lexicode` 库，`src/main.rs` release 构建隐藏控制台（`windows_subsystem`）；`.gitignore` 覆盖 `settings.json`、`*.db`、`.lexicode/`、`audio/` 等本地数据；`LICENSE`（MIT，Copyright (c) 2026 LexiCode contributors）；`README.md`（简体中文，含配置、导入导出格式、已知限制与开发说明）；`CONTRIBUTING.md`；`.github/ISSUE_TEMPLATE/`（bug_report、feature_request）；`docs/`（ARCHITECTURE、PROMPT、uia-research、roadmap-v0.2 等）；`.github/workflows/ci.yml`（fmt/clippy/test/build）与 `.github/workflows/release.yml`（`v*` tag 触发，打包 `lexicode-v<version>-windows-x64.zip` + `.sha256` 并创建 GitHub Release）；仓库推送至 GitHub（`main` 分支）。
+- **测试**：单元测试 51 个（`app` 4、`autostart` 2、`capture` 6、`hotkey` 9、`llm` 7、`settings` 3、`term` 6、`wordbook` 14）与集成测试 40 个（`tests/term_integration.rs` 10、`tests/wordbook_integration.rs` 12、`tests/settings_integration.rs` 6、`tests/regression_integration.rs` 6、`tests/txt_integration.rs` 6），合计 **91 passed**；全部离线运行（内存 SQLite 或临时目录），不调用真实 LLM。
 
 ### 修复
 
-以下问题在 0.1.0 开发期间发现并已修复：
-
-- **热键取词后窗口不置前**：取词完成后原先只更新窗口内容，不会自动弹出或聚焦；现会在模拟 `Ctrl+C` 发出之后自动恢复显示并聚焦窗口。Windows 上改用 Win32 原生 API（`FindWindowW` + `ShowWindow` + `SetForegroundWindow`）恢复已最小化的窗口（原先仅用 `ViewportCommand::Minimized(false)`，对已最小化窗口不生效）；非 Windows 不再自动恢复窗口（21:43 移除了 `ViewportCommand` 回退）。21:38–21:39 进一步把取词移入热键监听线程（窗口最小化时 Windows 不重绘、先通知 UI 会卡住），并在发送 `Ctrl+C` 前等待 Ctrl/Alt/Shift/Win 松开（最多 800 ms），避免热键修饰键把 `Ctrl+C` 变成 `Ctrl+Alt+C`；`app.rs` 的 `HotkeyPressed`/`start_capture`/`capture_running` 随之移除。21:43 又移除了 `show_window` 二次恢复，窗口恢复只在热键线程做一次，并拆出 `status_bar`/`test_connection` 两个方法（行为不变）。
-- **切换词条后的过期结果与缓存绕过**：请求进行中切换词条时，迟到的旧结果原先可能覆盖当前显示；现按规范化后的当前输入判断，旧结果会被丢弃。「重新解释」显式传入 `force`，跳过生词本缓存（普通查词仍优先使用生词本缓存）。
-- **`auto_save` 失败中断消息处理**：自动保存失败时原先会跳出本轮后台消息处理；现改为记录错误状态后继续处理本轮剩余消息。
-- **CSV 导出再导入把时间戳拼进解释**：现识别本程序导出的 4 列格式（至少 4 列，且第 3、4 列均为 `%Y-%m-%d %H:%M:%S` 时间戳），只取第 2 列作为解释；`created_at`、`updated_at` 不再并入解释，也不写回数据库（时间列仅用于识别格式）。
-- **CSV 表头误判**：表头词仅在**第一行**匹配 `term` / `word` / `单词` / `词条`（英文不区分大小写）时跳过；后续数据行即使词条恰好是 `word` 或 `term` 也会正常导入。
-- **Anki 导入丢失 `#` 词条**：现只跳过 `#separator:`、`#html:`、`#columns:`、`#notetype:`、`#deck:`、`#tags:` 元信息行（忽略前导空白与英文大小写）；`#define`、`#include` 等以 `#` 开头的词条会保留。
-- **`finish_reason = "length"` 无提示**：内容非空但被截断时，现在会在解释末尾追加上述 ⚠️ 截断提示，而不是静默显示半截内容。
-- **手改配置为空串**：`settings.json` 中的 `base_url` 或 `model` 被手动改成空串/空白时，加载阶段原先不会回填，可能拼出错误的请求地址；现在 `load()` 会自动回填默认值。
-- **TTS 控制台闪窗与残留子进程**：启动 PowerShell 时添加 `CREATE_NO_WINDOW`，不再闪出控制台窗口；`Speaker` 内部改用共享引用计数，最后一个 `Speaker` 释放（应用退出）时会终止仍在朗读的子进程。
-- **生词本页朗读无状态提示**：在生词本里点「朗读」原先不显示任何状态；现与查词页一致，成功后状态栏显示「正在朗读「…」」，失败显示错误。
-- **热键管理器初始化失败静默退出**：release 构建没有控制台，原先初始化失败会直接退出；现在不再退出，窗口照常打开并在状态栏提示热键不可用，仍可用「从剪贴板取词」。
-- **旧配置兼容与 `thinking` 字段**：`Settings` 对缺失字段按默认值反序列化，旧版 `settings.json`（无 `thinking` 字段）可正常加载且 `thinking` 为 `false`；序列化时始终写出 `thinking` 字段（由回归集成测试覆盖）。
+- 修复热键取词后窗口没有恢复/置前的问题：把取词与恢复窗口移入全局热键线程，窗口最小化或隐藏在托盘时也能恢复并前置（此前窗口最小化后 egui `update()` 不再运行，恢复逻辑永远等不到）。
+- 修复热键触发时 `Ctrl+C` 被目标程序识别为 `Ctrl+Alt+C` 的问题：发送前先等待 Ctrl/Alt/Shift/Win 全部松开（最多 800 毫秒）。
+- 修复自身导出的 CSV 再导入时 `created_at`/`updated_at` 时间列被拼进解释的问题：识别 4 列导出格式，只取第 2 列作为解释；并修复表头只在第一行识别、`word`/`term` 数据行被误当表头跳过的问题。
+- 修复 Anki 导入把 `#define`、`#include` 等 `#` 开头词条当成注释/元信息丢弃的问题：只跳过已知的 6 种元信息头；修复 Anki 导出只转义解释、词条中的制表符/换行导致列错位的问题。
+- 修复词条规范化会剥掉泛型尖括号或误伤比较运算符的问题：`Vec<T>`、`Option<Vec<T>>`、`HashMap<String, Vec<u8>>`、`a < b`、`x >= y` 保持原样，只对最外层成对且中途没有提前闭合的 `<...>` 剥一层（`<Vec<T>>` → `Vec<T>`、`<div>` → `div`）。
+- 修复模型输出达到 `max_tokens` 上限时没有任何提示的问题：`finish_reason` 为 `length` 时保留内容并追加截断提醒；内容为空时给出带 `finish_reason` 的错误；调大 `max_tokens` 后可「重新解释」。
+- 修复 `auto_save` 失败会中断本轮消息处理的问题：记录错误后继续处理队列里的其它消息。
+- 修复切换词条后迟到的旧查询结果覆盖当前词条的问题：返回结果按当前输入校验，不一致则丢弃；「重新解释」改为对当前显示结果对应的词条执行，而不是输入框里尚未提交的新文本。
+- 修复配置加载的边界：`load()` 对空/空白的 `base_url`、`model` 回填默认值；旧版 `settings.json` 缺少新字段时使用默认值。
+- 修复全局热键管理器初始化失败时程序直接退出的问题：改为窗口照常打开并提示；热键注册失败给出可读的占用/失败原因并保留旧键；设置页应用失败的修改会回滚旧热键。
+- 修复 TTS 每次朗读都闪出 PowerShell 控制台窗口的问题（`CREATE_NO_WINDOW`）；修复退出/重新朗读后残留 `powershell.exe` 朗读进程的问题（`Drop` 时结束子进程；开始新朗读会终止上一次）。
+- 修复取词后用户原剪贴板内容被覆盖且无法找回的问题：取到选区后写回操作前的纯文本剪贴板（图片/富文本无法还原）；未取到选区时写回并区分提示；剪贴板恢复与新提示在真机验证。
+- 修复通过 `DEEPSEEK_API_KEY` 兜底读入的 Key 会在点「保存设置」后落盘成明文的问题：保存时检测并剔除等于当前环境变量的 Key，设置页给出提示。
 
 ### 已知限制
 
-- **取词与剪贴板**：取词依赖模拟 `Ctrl+C` + 剪贴板，**会覆盖系统剪贴板且不会恢复原内容**；没有实现 Windows UI Automation 取词（`docs/uia-research.md` 仅调研）。按热键后先等待修饰键（Ctrl/Alt/Shift/Win）松开（最多 800 毫秒）再发送 `Ctrl+C`。当前应用没有选中文本且剪贴板为空时，会提示「没有取到文本：请先在任意应用里选中一个词，再按热键」；无选区但旧剪贴板非空，或应用未在 500 毫秒内响应 `Ctrl+C` 时，仍会读取剪贴板原有内容并尝试查询（"先复制再按热键"是有意设计），且不会区分「取到选区」还是「沿用旧剪贴板」；极少数不接受 `Ctrl+C` 的应用/终端可能取不到词，可手动复制后使用「从剪贴板取词」。剪贴板恢复与无选区提示属于后续任务，尚未实现。
-- **热键与窗口**：热键固定为 `Ctrl+Alt+D`，不可配置；仅程序运行且事件循环已启动时有效。没有系统托盘、后台常驻、开机自启或单实例限制（可以同时启动多个窗口）；只有热键取词会主动把窗口置前聚焦，通过输入框、剪贴板取词或生词本操作不会主动弹出窗口。取词在热键监听线程内同步执行并恢复窗口（窗口最小化时也能恢复，且只恢复这一次）；连续两次按热键时第二次排在前一次取词之后；非 Windows 下不会自动恢复窗口。窗口恢复在 Windows 上按标题 `LexiCode` 查找主窗口并调用 `SetForegroundWindow`，受系统前台锁定策略影响；多实例、窗口标题变化或其它程序全屏/占用前台时可能恢复失败或抢不到焦点。
-- **请求与模型**：请求为非流式，模型返回完整内容后才显示结果，期间只显示「模型思考中…」；同一时间只处理一个查询；总超时 120 秒。默认模型名 `deepseek-flash` 以实际账号可用性为准，不可用时请在设置页改用账号可用的模型名。深度思考仅对 DeepSeek 官方接口生效，开启后可能明显变慢并消耗更多 token；输出达到 `max_tokens` 上限时仅追加截断提醒，不会自动重试。
-- **生词本缓存**：已保存在生词本里的词在普通查词/热键取词时直接返回旧解释，不自动请求模型刷新，需点「重新解释」；重新解释不会自动覆盖已有解释，除非开启「自动加入生词本」或手动再点一次「加入生词本」。
-- **TTS**：依赖 Windows PowerShell、`System.Speech`（SAPI）与系统已安装的语音包；朗读的是词条而不是整段解释；**没有单独的「停止朗读」按钮**（`Speaker::stop` 尚未接入界面，只能靠开始新朗读或退出程序打断）。
-- **平台与渲染**：仅面向 Windows 10/11；其它平台未适配、未验证（`capture.rs`、`tts.rs` 依赖 Windows 能力；窗口也不会自动恢复）。Markdown 渲染仅支持标题、无序列表、行内粗体与行内代码，不支持围栏代码块、表格、链接、有序列表等，也不会自动高亮；解释内容与格式最终取决于模型是否遵循系统提示词。
-- **词条清理**：输入与取词都会去掉词条首尾的空白与常见标点（引号、反引号、`()`、`[]`、`{}`、`<`、`>`、逗号、句号、分号、冒号、问号、叹号及对应全角标点等），例如 `Vec<T>` 会变成 `Vec<T`（结尾的 `>` 被去掉）；目前不保留首尾尖括号。
-- **生词本与导入导出**：数据库目前没有事务封装与 schema 迁移；`COLLATE NOCASE` 仅覆盖 ASCII 大小写；删除立即生效、没有二次确认；CSV 的 4 列识别依赖后两列为 `%Y-%m-%d %H:%M:%S` 时间戳（手动改过时间戳时会退回「合并列」语义），时间列不会写回数据库；Anki 导出不对词条中的制表符或字面量 `<br>` 转义，含这类字符的词条往返会变形。
-- **发布与仓库**：尚未 `git init`，没有提交历史与远程仓库；CI 与 Release 工作流已添加但未在 GitHub runner 实跑；尚无已发布 Release、预编译包、安装包或自动更新，当前只能从源码构建。`.gitignore` 尚未忽略 `settings.json`、`wordbook.db`（以及 `APPDATA` 不可用时的回退目录 `.lexicode/`），提交前需自行确认；API Key 以明文保存在 `settings.json`，通过 `DEEPSEEK_API_KEY` 兜底读入的 Key 在设置页点击保存时会写入该文件（见 [README.md](README.md)「环境变量兜底」）。
-- **验证状态**：本地已通过 `cargo test --locked`（58 passed：24 单元 + 34 集成）、`cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`；release 构建（`cargo build --release --locked`）此前已通过并启动验证；21:33 窗口恢复原生实现、21:38–21:39 取词/热键线程改动后，21:34 与 21:40 复跑测试/格式/clippy 均通过（21:39:59 Codex 重建 release exe 11,608,064 B 并启动真机验证，lead 未重做 release 构建）；21:43 精简重构（移除 `show_window` 与非 Windows `ViewportCommand` 回退、恢复只在热键线程做一次、拆分 `status_bar`/`test_connection`，`app.rs` 1087 行）后，21:44 复跑仍为 58 passed / fmt / clippy 全通过（21:43:51 Codex 重建 release exe 11,608,064 B 并启动 PID 23460）；21:46 Codex 给生词本页「朗读」补「正在朗读「…」」状态提示（`app.rs` 1090 行），21:46:55 重建 release exe 11,608,576 B 并启动 PID 26972，21:49 lead 复跑 `cargo test --locked`（58 passed）、`fmt --check`、`clippy -D warnings` 全通过；真机冒烟测试（实际查词、生词本读写、TTS 朗读、热键取词与窗口恢复、设置保存与连接测试）尚未全部完成，部分交互行为依据源码编写，以实际运行结果为准。
+- **取词方式**：仍依赖模拟 `Ctrl+C` + 剪贴板，**没有实现 Windows UI Automation 取词**；只还原操作前的纯文本剪贴板，图片/富文本无法还原；无选区或目标应用响应慢（超过 500 毫秒）时会沿用原剪贴板并在状态栏提示，剪贴板也为空则提示「没有取到文本」；按热键后需等待修饰键松开；个别不接受 `Ctrl+C` 的应用/终端可能取不到词（可手动复制后用「从剪贴板取词」）。
+- **单实例**：尚未实现单实例与"再次启动时激活已有窗口"；同时启动多个实例会争用同一个全局热键与托盘图标（后启动的实例会提示注册失败或托盘图标冲突）。
+- **热键**：仅在程序运行期间有效；启动时热键非法回退默认，被占用/管理器失败时功能不可用（窗口仍打开并提示，可在设置页换组合重试）。
+- **窗口恢复**：热键取词与托盘「打开 LexiCode」会尝试恢复并置前主窗口；热键恢复按窗口标题 `LexiCode` 查找，受多实例、标题变化以及 Windows 前台锁定策略影响，可能恢复失败或抢不到焦点；通过输入框、剪贴板取词或生词本操作不会主动弹出窗口。
+- **托盘与后台**：系统托盘仅 Windows 实现；非 Windows 或托盘创建失败时关闭窗口即退出、`--minimized` 被忽略；隐藏后不占任务栏，`EmptyWorkingSet` 仅尽量把工作集换出物理内存，效果取决于系统；没有安装包、自动更新或自启动之外的系统服务。
+- **开机自启动**：仅 Windows；写入当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值，需要能写当前用户注册表；登记的是"保存设置时"的 exe 路径，移动 exe 或更换构建目录后需重新保存；失败只提示不重试。
+- **应用图标**：exe 内嵌图标依赖 MSVC 工具链与 Windows SDK 的 `rc.exe`，缺失时构建只 warning 跳过（此时 exe 无图标，托盘图标回退系统默认，窗口图标仍由 `icon-64.rgba` 提供）；重新生成图标需要 Python + Pillow 与 Windows 系统字体。
+- **请求方式**：非流式，需等模型完整返回后才显示，期间只显示"模型思考中…"；总超时 120 秒、连接超时 15 秒；同一时间只处理一个查询；切换词条后旧结果会被丢弃；开启深度思考仅对 DeepSeek 官方接口生效，可能明显变慢并消耗更多 token；`finish_reason=length` 时只能给出截断提醒，不会自动续写。
+- **生词本缓存**：已保存在生词本里的词在普通查词/热键取词时直接返回旧解释，不自动刷新；点「重新解释」也不会自动覆盖已有解释（除非开启「自动加入生词本」或手动点「加入生词本」）；删除立即生效、没有二次确认。
+- **Markdown 渲染**：仅支持标题、无序列表、行内粗体与行内代码；代码块、表格、链接、有序列表等按纯文本显示且没有语法高亮；输出格式最终取决于模型是否遵循系统提示词。
+- **TTS**：依赖 Windows PowerShell、`System.Speech`（SAPI）与系统已安装的语音包；不含中文的文本会尝试 `en-US` 语音，找不到时由系统默认语音读出；朗读的是词条（按拆分后的读法）而不是整段解释；音频不会导出为文件。
+- **导入导出**：数据库没有事务封装与 schema 迁移；`COLLATE NOCASE` 仅覆盖 ASCII 大小写；CSV 的 4 列识别依赖后两列为 `%Y-%m-%d %H:%M:%S` 时间戳（手动改过时间戳会退回"合并列"语义），时间列不会写回数据库；Anki 导出会替换词条与解释中的制表符/换行，解释里的字面量 `<br>` 再次导入时会被还原为换行；TXT block 格式要求词条为单行（导出把词条中的制表符/换行替换为空格），整份文件只要出现一行 `=== 词条 ===` 就按 block 格式解析，行/TSV 格式不支持多行解释也不做 `\n`/`\t` 转义还原，`# `（`#` 后带空格）开头的行为注释；导入不解析 CSV/Anki/TXT 之外的格式；TXT/TSV 等文件编码仅支持 UTF-8。
+- **平台与发布**：面向 Windows 10/11 x64；非 Windows 平台未适配、未验证（取词、TTS、托盘、自启动、窗口恢复均依赖 Windows 能力）；`.github/workflows/` 的 CI 与 Release 已配置但运行结果尚未在文档中核实，仓库尚无已发布 Release、安装包或预编译包，需从源码构建；默认模型名 `deepseek-flash` 以实际账号可用性为准。
+- **配置与安全**：`settings.json` 中的 API Key 为明文（仅本机），请勿提交或分享；`DEEPSEEK_API_KEY` 兜底的 Key 不会落盘，但用户手动填写的 Key 会明文保存；`settings.json`/`wordbook.db` 的默认位置为 `%APPDATA%\LexiCode`，仓库已忽略本地运行数据，仍请勿强行把副本提交进仓库。
+- **尚未实现的规划项**：单实例与激活旧窗口、注册失败提示卡/重试/换键、界面主题与配色、简洁/详解档位与 token 用量展示、查询缓存、Edge TTS 与 WAV 缓存、UI Automation 取词、界面国际化、正式发布流程等（v0.2 规划见 [docs/roadmap-v0.2.md](docs/roadmap-v0.2.md)，均未实现）。

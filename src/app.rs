@@ -1,10 +1,12 @@
 //! The egui front-end: lookup, word book and settings tabs.
 
+use crate::autostart;
 use crate::capture::{self, CaptureSource};
 use crate::hotkey::{self, HotkeySpec};
 use crate::llm;
 use crate::settings::{self, Settings};
 use crate::term::{normalize_term, split_identifier, spoken_form};
+use crate::tray;
 use crate::tts::Speaker;
 use crate::wordbook::{WordEntry, Wordbook};
 
@@ -78,8 +80,10 @@ enum WordbookAction {
     View(WordEntry),
     ImportCsv,
     ImportAnki,
+    ImportTxt,
     ExportCsv,
     ExportAnki,
+    ExportTxt,
 }
 
 /// 启动时全局热键的状态：由 `main.rs` 注册完后交给界面。
@@ -129,10 +133,21 @@ pub struct LexiCodeApp {
     hotkey_label: String,
     /// 最近一次热键注册失败的中文说明。
     hotkey_error: Option<String>,
+
+    /// 系统托盘图标；`None` = 托盘创建失败（关闭窗口时直接退出，不驻留）。
+    tray: Option<tray::Tray>,
+    /// 允许真正关闭（托盘菜单「退出」时置 `true`）；否则点关闭只是隐藏到托盘。
+    allow_close: bool,
+    /// 以 `--minimized` 启动：首帧后隐藏主窗口，只驻留托盘。
+    start_hidden: bool,
 }
 
 impl LexiCodeApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, hotkey: HotkeyStartup) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        hotkey: HotkeyStartup,
+        start_hidden: bool,
+    ) -> Self {
         configure_style(&cc.egui_ctx);
 
         let settings = Settings::load();
@@ -156,6 +171,11 @@ impl LexiCodeApp {
 
         let (tx, rx) = channel();
 
+        // 托盘：创建失败不致命，退化成「关闭窗口即退出」。没有托盘时也不要以隐藏状态启动，
+        // 否则热键再失败就真的找不回窗口了。
+        let tray = tray::Tray::new(&cc.egui_ctx).ok();
+        let start_hidden = start_hidden && tray.is_some();
+
         // 监听线程无条件启动：启动时注册失败（热键被占用）也要能收到「以后改键成功」的事件。
         {
             let tx_hot = tx.clone();
@@ -170,6 +190,9 @@ impl LexiCodeApp {
                         // 顺序也重要：先让 capture 把 Ctrl+C 发给用户正在用的程序，
                         // 再恢复 LexiCode 窗口，否则 Ctrl+C 会发给 LexiCode 自己。
                         let outcome = capture::copy_selection(Duration::from_millis(500));
+                        // 窗口隐藏到托盘时先把视口标回可见，再让 Win32 把窗口提到前台，
+                        // 否则 eframe 还认为窗口是隐藏的，不会恢复正常绘制。
+                        ctx_hot.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         restore_window_now();
                         if tx_hot.send(WorkerMsg::Captured { outcome }).is_err() {
                             break;
@@ -207,6 +230,9 @@ impl LexiCodeApp {
             current_hotkey: hotkey.registered,
             hotkey_label: hotkey.label,
             hotkey_error: hotkey.error,
+            tray,
+            allow_close: false,
+            start_hidden,
         };
         app.ensure_entries();
         app
@@ -262,6 +288,21 @@ impl LexiCodeApp {
         sync_window_frame(!self.settings.fixed_size);
     }
 
+    /// 把主窗口从托盘中恢复出来并置前。
+    fn show_window(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // 窗口隐藏时 winit 没收到 WM_PAINT，Win32 这边再补一次显示与置前。
+        restore_window_now();
+        ctx.request_repaint();
+    }
+
+    /// 隐藏主窗口到系统托盘，并把工作集换出物理内存（后台尽量省内存）。
+    fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        tray::trim_working_set();
+    }
+
     /// 顶栏「置顶」按钮：立刻切换并写盘，同时把 `draft` 对齐，免得设置页保存时又改回去。
     fn toggle_pinned(&mut self) {
         let pinned = !self.settings.pinned;
@@ -310,8 +351,12 @@ impl LexiCodeApp {
         self.settings = self.draft.clone();
         match self.settings.save() {
             Ok(()) => {
+                let autostart_note = match autostart::sync(self.settings.start_with_windows) {
+                    Ok(()) => String::new(),
+                    Err(e) => format!("；但开机启动设置失败：{e}"),
+                };
                 self.status = Status::info(format!(
-                    "设置已保存到 {}",
+                    "设置已保存到 {}{autostart_note}",
                     settings::settings_path().display()
                 ))
             }
@@ -769,11 +814,17 @@ impl LexiCodeApp {
             if ui.button("导入 Anki").clicked() {
                 action = WordbookAction::ImportAnki;
             }
+            if ui.button("导入 TXT").clicked() {
+                action = WordbookAction::ImportTxt;
+            }
             if ui.button("导出 CSV").clicked() {
                 action = WordbookAction::ExportCsv;
             }
             if ui.button("导出 Anki").clicked() {
                 action = WordbookAction::ExportAnki;
+            }
+            if ui.button("导出 TXT").clicked() {
+                action = WordbookAction::ExportTxt;
             }
             if ui.button("停止朗读").clicked() {
                 action = WordbookAction::StopSpeak;
@@ -862,7 +913,7 @@ impl LexiCodeApp {
             }
             WordbookAction::ImportCsv => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("CSV 文件", &["csv", "txt"])
+                    .add_filter("CSV 文件", &["csv"])
                     .pick_file()
                 {
                     match self.wordbook.import_csv(&path) {
@@ -888,6 +939,20 @@ impl LexiCodeApp {
                     }
                 }
             }
+            WordbookAction::ImportTxt => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("文本文件", &["txt", "tsv"])
+                    .pick_file()
+                {
+                    match self.wordbook.import_txt(&path) {
+                        Ok(n) => {
+                            self.reload_entries();
+                            self.status = Status::info(format!("已从 TXT 导入 {n} 条"));
+                        }
+                        Err(e) => self.status = Status::error(format!("导入 TXT 失败：{e}")),
+                    }
+                }
+            }
             WordbookAction::ExportCsv => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("CSV 文件", &["csv"])
@@ -909,6 +974,18 @@ impl LexiCodeApp {
                     match self.wordbook.export_anki(&path) {
                         Ok(n) => self.status = Status::info(format!("已导出 {n} 条到 Anki 文本")),
                         Err(e) => self.status = Status::error(format!("导出 Anki 失败：{e}")),
+                    }
+                }
+            }
+            WordbookAction::ExportTxt => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("文本文件", &["txt"])
+                    .set_file_name("lexicode-wordbook.txt")
+                    .save_file()
+                {
+                    match self.wordbook.export_txt(&path) {
+                        Ok(n) => self.status = Status::info(format!("已导出 {n} 条到 TXT")),
+                        Err(e) => self.status = Status::error(format!("导出 TXT 失败：{e}")),
                     }
                 }
             }
@@ -988,12 +1065,26 @@ impl LexiCodeApp {
                     ui.checkbox(&mut self.draft.fixed_size, "固定窗口大小");
                 });
                 ui.end_row();
+
+                ui.label("启动");
+                ui.checkbox(
+                    &mut self.draft.start_with_windows,
+                    "开机自动启动（静默到托盘）",
+                );
+                ui.end_row();
             });
 
         ui.label(
             egui::RichText::new("「窗口置顶」「固定窗口大小」保存后立即生效；顶栏右上角的「置顶」按钮也可以直接切换。")
                 .size(12.0)
                 .weak(),
+        );
+        ui.label(
+            egui::RichText::new(
+                "关闭窗口会最小化到系统托盘，不占任务栏；单击托盘图标或按全局热键即可打开，右键托盘图标选「退出」彻底结束程序。开启「开机自动启动」后登录 Windows 会静默驻留托盘（写入当前用户注册表 Run 项，不需要管理员权限）。",
+            )
+            .size(12.0)
+            .weak(),
         );
 
         ui.add_space(10.0);
@@ -1106,9 +1197,37 @@ impl LexiCodeApp {
 }
 
 impl eframe::App for LexiCodeApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 窗口隐藏到托盘时 eframe 不跑 `ui()`，只跑 `logic()`；消息轮询、托盘请求、
+        // 关闭拦截都必须放在这里，否则隐藏后后台的查词结果和托盘点击都没有反应。
+        self.poll_worker(ctx);
+
+        if self.start_hidden {
+            self.start_hidden = false;
+            self.hide_to_tray(ctx);
+        }
+
+        if tray::take_quit_request() {
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        if tray::take_show_request() {
+            self.show_window(ctx);
+        }
+
+        // 点窗口关闭按钮：有托盘就拦截，改成隐藏到托盘；托盘菜单「退出」会先置 `allow_close`。
+        if ctx.input(|input| input.viewport().close_requested())
+            && !self.allow_close
+            && self.tray.is_some()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide_to_tray(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.poll_worker(&ctx);
         self.apply_window_prefs(&ctx);
 
         egui::Panel::top("lexicode_top").show(ui, |ui| self.top_bar(ui));

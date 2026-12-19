@@ -102,6 +102,7 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
         pinned: true,
         fixed_size: true,
         hotkey: "Ctrl+Alt+D".to_string(),
+        start_with_windows: true,
     };
     let text = serde_json::to_string_pretty(&original).expect("serialize settings");
     let parsed: Settings = serde_json::from_str(&text).expect("deserialize settings");
@@ -123,6 +124,7 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
     // 老版本 settings.json 没有 pinned / fixed_size，反序列化后应为 false。
     assert!(!partial.pinned);
     assert!(!partial.fixed_size);
+    assert!(!partial.start_with_windows);
 
     // Garbage input must not panic the caller; `load` falls back to defaults.
     assert!(serde_json::from_str::<Settings>("{not json").is_err());

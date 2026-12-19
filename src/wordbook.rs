@@ -229,6 +229,60 @@ impl Wordbook {
         }
         Ok(entries.len())
     }
+
+    /// Export as a human-readable UTF-8 text file that can be imported again.
+    ///
+    /// Each entry starts with a `=== term ===` line followed by its explanation
+    /// (Markdown, blank lines kept). Explanations containing a line that looks
+    /// like a block marker are escaped with a leading backslash.
+    pub fn export_txt(&self, path: &Path) -> Result<usize> {
+        use std::io::Write;
+        let entries = self.list()?;
+        let mut file =
+            File::create(path).with_context(|| format!("无法写入 {}", path.display()))?;
+        writeln!(file, "# LexiCode 生词本 TXT v1")?;
+        writeln!(
+            file,
+            "# 格式：每个词条以「=== 词条 ===」开头，其后到下一个标记之前是解释（Markdown），可直接编辑后再导入。"
+        )?;
+        for entry in &entries {
+            let term = entry.term.replace(['\t', '\n', '\r'], " ");
+            writeln!(file, "=== {term} ===")?;
+            let explanation = entry.explanation.trim();
+            if !explanation.is_empty() {
+                for line in explanation.lines() {
+                    // 块内以 `\` 开头的行统一加一个 `\`（同时覆盖 `=== 词条 ===` 标记行），
+                    // 导入时去掉一个，保证任何 Markdown 解释都能无损往返。
+                    if line.starts_with('\\') || txt_block_term(line).is_some() {
+                        writeln!(file, "\\{line}")?;
+                    } else {
+                        writeln!(file, "{line}")?;
+                    }
+                }
+            }
+            writeln!(file)?;
+        }
+        Ok(entries.len())
+    }
+
+    /// Import a TXT word book. The format is detected from the content:
+    /// block format (`=== term ===`), TSV lines (`term<TAB>explanation`), or a
+    /// plain list of terms (one per line, empty explanation).
+    pub fn import_txt(&self, path: &Path) -> Result<usize> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("无法读取 {}", path.display()))?;
+        self.import_txt_str(&text)
+    }
+
+    pub fn import_txt_str(&self, text: &str) -> Result<usize> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let mut imported = 0usize;
+        for (term, explanation) in parse_txt_rows(text) {
+            self.upsert(&term, &explanation)?;
+            imported += 1;
+        }
+        Ok(imported)
+    }
 }
 
 fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<WordEntry> {
@@ -272,6 +326,89 @@ fn is_anki_header(line: &str) -> bool {
     ];
     let lower = line.trim_start().to_ascii_lowercase();
     PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
+}
+
+/// 块格式标记行 `=== 词条 ===` → 词条（不允许空词条）。
+fn txt_block_term(line: &str) -> Option<&str> {
+    let t = line.trim();
+    if t.len() < 8 || !t.starts_with("=== ") || !t.ends_with(" ===") {
+        return None;
+    }
+    let inner = t[4..t.len() - 4].trim();
+    (!inner.is_empty()).then_some(inner)
+}
+
+/// `# ` 开头的行视为注释；`#define`、`#include` 这类词条（`#` 后没有空格）不受影响。
+fn is_txt_comment(line: &str) -> bool {
+    line.starts_with("# ")
+}
+
+fn parse_txt_rows(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    if lines.iter().any(|line| txt_block_term(line).is_some()) {
+        parse_txt_blocks(&lines)
+    } else {
+        parse_txt_lines(&lines)
+    }
+}
+
+fn parse_txt_blocks(lines: &[&str]) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    for line in lines {
+        if let Some(term) = txt_block_term(line) {
+            if let Some((term, body)) = current.take() {
+                rows.push((term, join_txt_block_body(&body)));
+            }
+            current = Some((term.to_string(), Vec::new()));
+        } else if let Some((_, body)) = current.as_mut() {
+            body.push((*line).to_string());
+        }
+        // 第一个块之前的行（文件头注释 / 空行）忽略。
+    }
+    if let Some((term, body)) = current.take() {
+        rows.push((term, join_txt_block_body(&body)));
+    }
+    rows
+}
+
+fn join_txt_block_body(body: &[String]) -> String {
+    let mut lines: Vec<String> = body
+        .iter()
+        .map(|line| line.strip_prefix('\\').unwrap_or(line).to_string())
+        .collect();
+    while lines.first().is_some_and(|line| line.trim().is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn parse_txt_lines(lines: &[&str]) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || is_txt_comment(trimmed) {
+            continue;
+        }
+        match line.split_once('\t') {
+            Some((term, rest)) => {
+                let term = term.trim();
+                if term.is_empty() {
+                    continue;
+                }
+                let explanation = rest.trim_start_matches('\t').trim();
+                rows.push((term.to_string(), explanation.to_string()));
+            }
+            None => rows.push((trimmed.to_string(), String::new())),
+        }
+    }
+    rows
 }
 
 fn now_string() -> String {
@@ -442,5 +579,84 @@ mod tests {
             .expect("导入后应按转义后的词条找到");
         assert_eq!(back.explanation, "带 制表符的解释");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn txt_roundtrip_is_lossless() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        let tricky = "借用\n### 一句话\n\n=== 注意 ===\n\\=== 原样\n- 列表项";
+        wb.upsert("borrow", tricky).unwrap();
+        wb.upsert("crate", "箱子").unwrap();
+        wb.upsert("empty", "").unwrap();
+
+        let path =
+            std::env::temp_dir().join(format!("lexicode-test-{}-rt.txt", std::process::id()));
+        assert_eq!(wb.export_txt(&path).unwrap(), 3);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# LexiCode 生词本 TXT v1\n# "), "{text}");
+        assert!(text.contains("=== borrow ===\n"));
+        assert!(text.contains("\\=== 注意 ===\n"), "{text}");
+        assert!(text.contains("\\\\=== 原样\n"), "{text}");
+
+        let other = Wordbook::open_in_memory().unwrap();
+        assert_eq!(other.import_txt(&path).unwrap(), 3);
+        assert_eq!(other.count().unwrap(), 3);
+        assert_eq!(other.find("borrow").unwrap().unwrap().explanation, tricky);
+        assert_eq!(other.find("crate").unwrap().unwrap().explanation, "箱子");
+        assert_eq!(other.find("empty").unwrap().unwrap().explanation, "");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn txt_import_reads_tsv_with_double_tabs() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        let text = "\u{feff}remove\t\t移除  动词: 删除; 去掉\n# 这一行是注释\n#define\t宏定义\ngetUserById\t根据 ID 查询用户\nword\t\t\tmeaning\nplain_term\n";
+        assert_eq!(wb.import_txt_str(text).unwrap(), 5);
+        assert_eq!(
+            wb.find("remove").unwrap().unwrap().explanation,
+            "移除  动词: 删除; 去掉"
+        );
+        assert_eq!(wb.find("#define").unwrap().unwrap().explanation, "宏定义");
+        assert_eq!(
+            wb.find("getUserById").unwrap().unwrap().explanation,
+            "根据 ID 查询用户"
+        );
+        assert_eq!(wb.find("word").unwrap().unwrap().explanation, "meaning");
+        assert_eq!(wb.find("plain_term").unwrap().unwrap().explanation, "");
+        assert!(wb.find("# 这一行是注释").unwrap().is_none());
+    }
+
+    #[test]
+    fn txt_import_plain_list_and_comments() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        let text = "# 单词表\nalpha\n\n  beta  \n# comment\nlambda query wrapper\n";
+        assert_eq!(wb.import_txt_str(text).unwrap(), 3);
+        assert_eq!(wb.find("alpha").unwrap().unwrap().explanation, "");
+        assert_eq!(wb.find("beta").unwrap().unwrap().explanation, "");
+        assert!(wb.find("lambda query wrapper").unwrap().is_some());
+        assert_eq!(wb.count().unwrap(), 3);
+    }
+
+    #[test]
+    fn txt_import_block_skips_header_and_trims_outer_blank_lines() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        let text = "# header line 1\n# header line 2\n\n=== alpha ===\n\n\n第一行\n\n第二行\n\n=== beta ===\n无空行版本\n";
+        assert_eq!(wb.import_txt_str(text).unwrap(), 2);
+        assert_eq!(
+            wb.find("alpha").unwrap().unwrap().explanation,
+            "第一行\n\n第二行"
+        );
+        assert_eq!(wb.find("beta").unwrap().unwrap().explanation, "无空行版本");
+    }
+
+    #[test]
+    fn txt_import_updates_existing_terms_and_handles_crlf() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        wb.upsert("alpha", "旧解释").unwrap();
+        let text = "alpha\t新解释\r\nbeta\t第二行\r\n";
+        assert_eq!(wb.import_txt_str(text).unwrap(), 2);
+        assert_eq!(wb.count().unwrap(), 2);
+        assert_eq!(wb.find("alpha").unwrap().unwrap().explanation, "新解释");
+        assert_eq!(wb.find("beta").unwrap().unwrap().explanation, "第二行");
     }
 }

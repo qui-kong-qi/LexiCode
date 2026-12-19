@@ -4,10 +4,12 @@
 //! makes them available to integration tests without starting the GUI.
 
 pub mod app;
+pub mod autostart;
 pub mod capture;
 pub mod hotkey;
 pub mod llm;
 pub mod settings;
 pub mod term;
+pub mod tray;
 pub mod tts;
 pub mod wordbook;
