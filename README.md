@@ -9,7 +9,7 @@ LexiCode 是一个在本地运行的 Windows 桌面词典 + 编程术语解释�
 
 > **项目状态（0.1.0，开发中）**
 >
-> - 已完成：`cargo check`、`cargo test`（67 passed：33 单元 + 34 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build` 与 `cargo build --release --locked`；release 可执行文件已启动验证（进程存活、窗口标题 `LexiCode`）。上述结果来自 2026-12-19 的本地开发记录（集成：term 10 / wordbook 12 / settings 6 / regression 6）。
+> - 已完成：`cargo check`、`cargo test`（68 passed：34 单元 + 34 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build` 与 `cargo build --release --locked`；release 可执行文件已启动验证（进程存活、窗口标题 `LexiCode`）。上述结果来自 2026-12-19 的本地开发记录（集成：term 10 / wordbook 12 / settings 6 / regression 6）。
 > - 真机冒烟测试（A3）已通过：查词、生词本、朗读与停止朗读、`Ctrl+Alt+D` 热键取词（含窗口最小化后恢复）、设置保存与连接测试、CSV/Anki 往返均有本机验证记录；CI 与 Release 工作流已添加但尚未在 GitHub runner 实跑，v0.1.0 尚无已发布的预编译包或安装包。
 > - 代码仓库：<https://github.com/qui-kong-qi/LexiCode>（2026-12-19 首次推送）；本文档按当前 `src/` 源码整理，最新行为以代码与实测为准。<!-- 状态更新于 2026-12-19 23:04；CI/Release 在 runner 实跑与 v0.2 功能完成后继续同步 -->
 
@@ -306,7 +306,7 @@ serde<TAB>序列化库<br>带换行
 - **词条长度**：上限 200 字符；热键取词与「从剪贴板取词」只取第一行非空文本并截断到 200 字符。
 - **配置与安全**：API Key 以明文保存在 `settings.json`；请不要把该文件提交到仓库或发给他人；通过 `DEEPSEEK_API_KEY` 兜底的 Key 只在本次运行使用，在设置页点击「保存设置」时不会写入 `settings.json`（见「环境变量兜底」），但手动填入的 Key 仍会明文保存。
 - **仓库卫生**：`.gitignore` 已忽略 `settings.json`、`*.db`、`.lexicode/`、`audio/` 等本地运行数据；它们默认位于 `%APPDATA%\LexiCode`，仍请勿强行把副本或 API Key 提交进仓库（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
-- **验证状态**：编译、测试（2026-12-19 最新本地记录 67 passed：33 单元 + 34 集成）与 release 构建已通过，A3 真机冒烟测试已通过；CI 与 Release 工作流尚未在 GitHub runner 实跑；部分边界交互与 v0.2 新增功能仍在开发/验证中，以实际运行结果为准。
+- **验证状态**：编译、测试（2026-12-19 最新本地记录 68 passed：34 单元 + 34 集成）与 release 构建已通过，A3 真机冒烟测试已通过；CI 与 Release 工作流尚未在 GitHub runner 实跑；部分边界交互与 v0.2 新增功能仍在开发/验证中，以实际运行结果为准。
 
 ### 后续方向（尚未实现）
 
