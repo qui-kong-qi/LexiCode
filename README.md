@@ -9,9 +9,9 @@ LexiCode 是一个在本地运行的 Windows 桌面词典 + 编程术语解释�
 
 > **项目状态（0.1.0，开发中）**
 >
-> - 已完成：`cargo check`、`cargo test`（58 passed：24 单元 + 34 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build` 与 `cargo build --release --locked`；release 可执行文件已启动验证（进程存活、窗口标题 `LexiCode`）。上述结果来自 2026-12-19 的本地开发记录（单元：app 4 / llm 7 / term 5 / wordbook 8；集成：term 10 / wordbook 12 / settings 6 / regression 6）。
-> - 待完成：真机冒烟测试（实际查词、生词本读写、TTS 朗读、`Ctrl+Alt+D` 热键取词、设置保存与连接测试）；CI 与 Release 工作流已添加但尚未在 GitHub runner 实跑，v0.1.0 尚无已发布的预编译包或安装包。
-> - 本文档按当前 `src/` 源码整理；界面按钮、热键、TTS 等真机行为尚未逐项验证，以实际运行结果为准。<!-- 状态更新于 2026-12-19；A3 真机冒烟与 Release 发布完成后同步更新 -->
+> - 已完成：`cargo check`、`cargo test`（67 passed：33 单元 + 34 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build` 与 `cargo build --release --locked`；release 可执行文件已启动验证（进程存活、窗口标题 `LexiCode`）。上述结果来自 2026-12-19 的本地开发记录（集成：term 10 / wordbook 12 / settings 6 / regression 6）。
+> - 真机冒烟测试（A3）已通过：查词、生词本、朗读与停止朗读、`Ctrl+Alt+D` 热键取词（含窗口最小化后恢复）、设置保存与连接测试、CSV/Anki 往返均有本机验证记录；CI 与 Release 工作流已添加但尚未在 GitHub runner 实跑，v0.1.0 尚无已发布的预编译包或安装包。
+> - 代码仓库：<https://github.com/qui-kong-qi/LexiCode>（2026-12-19 首次推送）；本文档按当前 `src/` 源码整理，最新行为以代码与实测为准。<!-- 状态更新于 2026-12-19 23:04；CI/Release 在 runner 实跑与 v0.2 功能完成后继续同步 -->
 
 ## 目录
 
@@ -300,13 +300,13 @@ serde<TAB>序列化库<br>带换行
 - **生词本缓存**：已保存在生词本里的词在普通查词/热键取词时会直接返回旧解释，不会自动请求模型刷新，需要点「重新解释」。重新解释也不会自动覆盖已有解释，除非开启「自动加入生词本」或手动再点「加入生词本」。
 - **删除**：生词本删除立即生效，没有二次确认。
 - **Markdown 渲染**：仅支持标题、无序列表、行内粗体和行内代码；代码块、表格、链接、有序列表等按纯文本显示，且不会自动高亮。解释内容与格式最终取决于模型是否遵循系统提示词。
-- **TTS**：依赖 Windows PowerShell、`System.Speech`（SAPI）与系统已安装的语音包；英文文本会尝试选择 `en-US` 语音，找不到时由系统默认语音读出；启动 PowerShell 时使用 `CREATE_NO_WINDOW`，不会闪出控制台窗口；仍没有单独的「停止朗读」按钮（开始新朗读会打断上一次，程序退出时也会终止正在朗读的子进程）；朗读的是词条而不是整段解释。
+- **TTS**：依赖 Windows PowerShell、`System.Speech`（SAPI）与系统已安装的语音包；英文文本会尝试选择 `en-US` 语音，找不到时由系统默认语音读出；启动 PowerShell 时使用 `CREATE_NO_WINDOW`，不会闪出控制台窗口；查词页与生词本页均有「停止朗读」按钮（开始新朗读会打断上一次，程序退出时也会终止正在朗读的子进程）；朗读的是词条而不是整段解释。
 - **平台**：面向 Windows；非 Windows 平台未适配、未验证（`capture.rs`、`tts.rs` 依赖 Windows 能力；窗口也不会自动恢复）。
 - **默认模型名**：`deepseek-flash` 只是当前源码默认值，**以实际账号可用的模型名为准**；如果不可用，请在设置页改成你的账号可用的模型名。
 - **词条长度**：上限 200 字符；热键取词与「从剪贴板取词」只取第一行非空文本并截断到 200 字符。
-- **配置与安全**：API Key 以明文保存在 `settings.json`；请不要把该文件提交到仓库或发给他人；通过 `DEEPSEEK_API_KEY` 兜底时，在设置页点击保存会把 Key 写入 `settings.json`（见「环境变量兜底」）。
-- **仓库卫生**：`.gitignore` 目前没有忽略 `settings.json`、`wordbook.db`（以及 `APPDATA` 不可用时的回退目录 `.lexicode/`）；它们默认位于 `%APPDATA%\LexiCode`，但请勿把副本放进仓库（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
-- **验证状态**：编译、测试（58 passed：24 单元 + 34 集成，2026-12-19 本地记录）与 release 构建已通过，但真机冒烟测试（实际查词、生词本读写、TTS、热键、设置读写）尚未完成；CI 与 Release 工作流尚未在 GitHub runner 实跑；部分交互行为依据源码编写，尚未逐项验证。
+- **配置与安全**：API Key 以明文保存在 `settings.json`；请不要把该文件提交到仓库或发给他人；通过 `DEEPSEEK_API_KEY` 兜底的 Key 只在本次运行使用，在设置页点击「保存设置」时不会写入 `settings.json`（见「环境变量兜底」），但手动填入的 Key 仍会明文保存。
+- **仓库卫生**：`.gitignore` 已忽略 `settings.json`、`*.db`、`.lexicode/`、`audio/` 等本地运行数据；它们默认位于 `%APPDATA%\LexiCode`，仍请勿强行把副本或 API Key 提交进仓库（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+- **验证状态**：编译、测试（2026-12-19 最新本地记录 67 passed：33 单元 + 34 集成）与 release 构建已通过，A3 真机冒烟测试已通过；CI 与 Release 工作流尚未在 GitHub runner 实跑；部分边界交互与 v0.2 新增功能仍在开发/验证中，以实际运行结果为准。
 
 ### 后续方向（尚未实现）
 
