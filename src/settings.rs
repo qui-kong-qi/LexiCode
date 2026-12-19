@@ -23,6 +23,8 @@ pub struct Settings {
     pub pinned: bool,
     /// Disallow resizing the main window (fixed size).
     pub fixed_size: bool,
+    /// 全局热键的显示文本，例如 `Ctrl+Alt+D`（由 `hotkey::normalize_hotkey` 解析与规范化）。
+    pub hotkey: String,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             thinking: false,
             pinned: false,
             fixed_size: false,
+            hotkey: crate::hotkey::DEFAULT_HOTKEY.to_string(),
         }
     }
 }
@@ -56,6 +59,13 @@ impl Settings {
         }
         if settings.model.trim().is_empty() {
             settings.model = DEFAULT_MODEL.to_string();
+        }
+
+        // 手改配置时热键可能写成空串、少了修饰键或者干脆不认识：回退默认值；
+        // 能解析的顺手规范成 `Ctrl+Alt+D` 这种显示形式。
+        match crate::hotkey::normalize_hotkey(&settings.hotkey) {
+            Ok(spec) => settings.hotkey = spec.display(),
+            Err(_) => settings.hotkey = crate::hotkey::DEFAULT_HOTKEY.to_string(),
         }
 
         if settings.api_key.trim().is_empty() {
@@ -165,6 +175,24 @@ mod tests {
         assert_eq!(on_disk.model, DEFAULT_MODEL);
         assert_eq!(on_disk.max_tokens, 1200);
         assert!(!on_disk.thinking);
+    }
+
+    #[test]
+    fn hotkey_defaults_to_ctrl_alt_d_and_tolerates_old_config() {
+        assert_eq!(Settings::default().hotkey, "Ctrl+Alt+D");
+
+        // 老版本 settings.json 没有 hotkey 字段，也要能反序列化成默认值。
+        let old: Settings =
+            serde_json::from_str(r#"{"api_key":"sk-old","model":"deepseek-flash"}"#).unwrap();
+        assert_eq!(old.hotkey, "Ctrl+Alt+D");
+
+        let custom = Settings {
+            hotkey: "Ctrl+Shift+F9".to_string(),
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&custom).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.hotkey, "Ctrl+Shift+F9");
     }
 
     #[test]

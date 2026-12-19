@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod capture;
+pub mod hotkey;
 pub mod llm;
 pub mod settings;
 pub mod term;

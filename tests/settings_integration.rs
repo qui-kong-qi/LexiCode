@@ -19,6 +19,7 @@ fn defaults_match_the_documented_configuration() {
     assert!(!settings.auto_save);
     assert!(!settings.pinned);
     assert!(!settings.fixed_size);
+    assert_eq!(settings.hotkey, "Ctrl+Alt+D");
     assert!(!settings.has_api_key());
     assert_eq!(settings.base_url, DEFAULT_BASE_URL);
     assert_eq!(settings.model, DEFAULT_MODEL);
@@ -100,6 +101,7 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
         thinking: false,
         pinned: true,
         fixed_size: true,
+        hotkey: "Ctrl+Alt+D".to_string(),
     };
     let text = serde_json::to_string_pretty(&original).expect("serialize settings");
     let parsed: Settings = serde_json::from_str(&text).expect("deserialize settings");

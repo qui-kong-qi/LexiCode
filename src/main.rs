@@ -3,18 +3,25 @@
 //! LexiCode: a desktop dictionary and programming-term explainer backed by an
 //! OpenAI-compatible LLM.
 
-use lexicode::app;
+use lexicode::app::{self, HotkeyStartup};
+use lexicode::hotkey;
 use lexicode::settings::Settings;
 
 use eframe::egui;
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::GlobalHotKeyManager;
 
 fn main() -> eframe::Result<()> {
+    // 窗口置顶 / 固定大小 / 热键都由 settings.json 决定（顶栏「置顶」按钮与设置页保存后会热更新）。
+    let startup = Settings::load();
+
+    // 热键：配置里空/非法时 `Settings::load` 已经回退默认值，这里再解析一次拿到 (mods, code)。
+    let spec = hotkey::normalize_hotkey(&startup.hotkey).unwrap_or_default();
+    let label = spec.display();
+
     // The hotkey manager must be created on a thread that runs a message loop; the main
     // thread runs the winit event loop, so create it here and keep it alive.
-    // 热键初始化失败不再直接退出：release 构建没有控制台，用户双击 exe 后什么也看不到。
-    // 这里改成带着提示把窗口正常打开，界面里会显示「热键注册失败」的说明。
+    // 现在 manager 交给界面持有：运行期改键（设置页「应用」）要用同一个 manager 注销 / 重新注册。
+    // 初始化失败不再直接退出：release 构建没有控制台，用户双击 exe 后什么也看不到。
     let manager = match GlobalHotKeyManager::new() {
         Ok(manager) => Some(manager),
         Err(e) => {
@@ -23,18 +30,31 @@ fn main() -> eframe::Result<()> {
         }
     };
 
-    let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyD);
-    let hotkey_ok = match manager.as_ref().map(|manager| manager.register(hotkey)) {
-        Some(Ok(())) => true,
-        Some(Err(e)) => {
-            eprintln!("注册全局热键 Ctrl+Alt+D 失败（可能被其他程序占用）：{e}");
-            false
-        }
-        None => false,
+    let (registered, error) = match manager.as_ref() {
+        Some(manager) => match manager.register(spec.to_hotkey()) {
+            Ok(()) => (Some(spec), None),
+            Err(e) => {
+                let msg = hotkey::describe_register_error(&e, &label);
+                eprintln!("{msg}");
+                (None, Some(msg))
+            }
+        },
+        None => (
+            None,
+            Some(
+                "初始化全局热键管理器失败，全局热键不可用；可在设置页换一个组合后重试。"
+                    .to_string(),
+            ),
+        ),
     };
 
-    // 窗口置顶 / 固定大小由 settings.json 决定（顶栏「置顶」按钮与设置页保存后会热更新）。
-    let startup = Settings::load();
+    let hotkey_startup = HotkeyStartup {
+        manager,
+        registered,
+        label,
+        error,
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([560.0, 720.0])
@@ -52,13 +72,9 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    let result = eframe::run_native(
+    eframe::run_native(
         "LexiCode",
         options,
-        Box::new(move |cc| Ok(Box::new(app::LexiCodeApp::new(cc, hotkey_ok)))),
-    );
-
-    // Keep the manager alive for the whole lifetime of the application.
-    drop(manager);
-    result
+        Box::new(move |cc| Ok(Box::new(app::LexiCodeApp::new(cc, hotkey_startup)))),
+    )
 }

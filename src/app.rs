@@ -1,6 +1,7 @@
 //! The egui front-end: lookup, word book and settings tabs.
 
 use crate::capture::{self, CaptureSource};
+use crate::hotkey::{self, HotkeySpec};
 use crate::llm;
 use crate::settings::{self, Settings};
 use crate::term::{normalize_term, split_identifier, spoken_form};
@@ -8,10 +9,11 @@ use crate::tts::Speaker;
 use crate::wordbook::{WordEntry, Wordbook};
 
 use eframe::egui;
+use global_hotkey::GlobalHotKeyManager;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
-/// Label of the global hotkey registered in `main.rs`.
-pub const HOTKEY_LABEL: &str = "Ctrl+Alt+D";
+/// 默认全局热键的显示文本（`Settings.hotkey` 的默认值，见 `hotkey::DEFAULT_HOTKEY`）。
+pub const HOTKEY_LABEL: &str = hotkey::DEFAULT_HOTKEY;
 const MAX_TERM_CHARS: usize = 200;
 
 /// Messages coming back from background threads.
@@ -80,6 +82,18 @@ enum WordbookAction {
     ExportAnki,
 }
 
+/// 启动时全局热键的状态：由 `main.rs` 注册完后交给界面。
+pub struct HotkeyStartup {
+    /// 热键管理器；`None` = `GlobalHotKeyManager::new()` 失败。
+    pub manager: Option<GlobalHotKeyManager>,
+    /// 已成功注册的热键；`None` = 启动时没注册上（被占用等）。
+    pub registered: Option<HotkeySpec>,
+    /// 配置里想用的热键（规范显示），注册失败时也显示它。
+    pub label: String,
+    /// 注册失败的中文说明。
+    pub error: Option<String>,
+}
+
 pub struct LexiCodeApp {
     settings: Settings,
     wordbook: Wordbook,
@@ -106,10 +120,19 @@ pub struct LexiCodeApp {
     /// 上一次发给视口的窗口偏好，只在变化时发 ViewportCommand。
     applied_pinned: bool,
     applied_fixed_size: bool,
+
+    /// 全局热键管理器：必须在主线程创建并一直活着，所以由界面持有（运行期改键也用它）。
+    hotkey_manager: Option<GlobalHotKeyManager>,
+    /// 当前真正注册成功的热键；`None` 表示现在没有可用的全局热键。
+    current_hotkey: Option<HotkeySpec>,
+    /// 界面上显示的热键文本（= `Settings.hotkey` 的规范写法）。
+    hotkey_label: String,
+    /// 最近一次热键注册失败的中文说明。
+    hotkey_error: Option<String>,
 }
 
 impl LexiCodeApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, hotkey_ok: bool) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, hotkey: HotkeyStartup) -> Self {
         configure_style(&cc.egui_ctx);
 
         let settings = Settings::load();
@@ -125,15 +148,16 @@ impl LexiCodeApp {
             }
         };
 
-        if !hotkey_ok && status.text.is_empty() {
-            status = Status::error(format!(
-                "全局热键 {HOTKEY_LABEL} 注册失败（可能被其他程序占用），请手动复制后用「从剪贴板取词」"
-            ));
+        if status.text.is_empty() {
+            if let Some(err) = &hotkey.error {
+                status = Status::error(err.clone());
+            }
         }
 
         let (tx, rx) = channel();
 
-        if hotkey_ok {
+        // 监听线程无条件启动：启动时注册失败（热键被占用）也要能收到「以后改键成功」的事件。
+        {
             let tx_hot = tx.clone();
             let ctx_hot = cc.egui_ctx.clone();
             std::thread::spawn(move || {
@@ -179,6 +203,10 @@ impl LexiCodeApp {
             show_key: false,
             applied_pinned: startup_pinned,
             applied_fixed_size: startup_fixed_size,
+            hotkey_manager: hotkey.manager,
+            current_hotkey: hotkey.registered,
+            hotkey_label: hotkey.label,
+            hotkey_error: hotkey.error,
         };
         app.ensure_entries();
         app
@@ -261,6 +289,24 @@ impl LexiCodeApp {
         if self.draft.model.is_empty() {
             self.draft.model = settings::DEFAULT_MODEL.to_string();
         }
+        // 热键输入框改过但还没点「应用」的话，这里顺手应用；切不过去就不保存，
+        // 免得把没生效的组合写进 settings.json。
+        match hotkey::normalize_hotkey(&self.draft.hotkey) {
+            Ok(spec) => {
+                let label = spec.display();
+                if label != self.hotkey_label {
+                    if let Err(msg) = self.switch_hotkey(spec) {
+                        self.status = Status::error(format!("{msg}；其它设置未保存"));
+                        return;
+                    }
+                }
+                self.draft.hotkey = label;
+            }
+            Err(e) => {
+                self.status = Status::error(format!("热键无效：{e}；请改正后再保存"));
+                return;
+            }
+        }
         self.settings = self.draft.clone();
         match self.settings.save() {
             Ok(()) => {
@@ -270,6 +316,58 @@ impl LexiCodeApp {
                 ))
             }
             Err(e) => self.status = Status::error(format!("保存设置失败：{e}")),
+        }
+    }
+
+    /// 把全局热键切到 `spec`：先注销旧键再注册新键；新键失败就把旧键注册回去。
+    ///
+    /// 成功返回规范显示文本并更新 `hotkey_label`；失败返回中文错误，
+    /// `current_hotkey` 保持/回滚成仍可用的那个（`hotkey_error` 同步更新）。
+    fn switch_hotkey(&mut self, spec: HotkeySpec) -> Result<String, String> {
+        let label = spec.display();
+        if self.current_hotkey == Some(spec) {
+            self.hotkey_label = label.clone();
+            self.hotkey_error = None;
+            return Ok(label);
+        }
+        let old = self.current_hotkey;
+        match try_switch_hotkey(self.hotkey_manager.as_ref(), old, spec) {
+            Ok(()) => {
+                self.current_hotkey = Some(spec);
+                self.hotkey_label = label.clone();
+                self.hotkey_error = None;
+                Ok(label)
+            }
+            Err((msg, still)) => {
+                self.current_hotkey = still;
+                self.hotkey_error = Some(msg.clone());
+                Err(msg)
+            }
+        }
+    }
+
+    /// 设置页「应用」按钮：校验输入 → 切换热键 → 成功则写盘。
+    fn apply_hotkey(&mut self) {
+        let spec = match hotkey::normalize_hotkey(&self.draft.hotkey) {
+            Ok(spec) => spec,
+            Err(e) => {
+                self.status = Status::error(format!("热键无效：{e}"));
+                return;
+            }
+        };
+        match self.switch_hotkey(spec) {
+            Ok(label) => {
+                self.draft.hotkey = label.clone();
+                self.settings.hotkey = label.clone();
+                match self.settings.save() {
+                    Ok(()) => self.status = Status::info(format!("全局热键已改为 {label}")),
+                    Err(e) => {
+                        self.status =
+                            Status::error(format!("全局热键已改为 {label}，但保存设置失败：{e}"))
+                    }
+                }
+            }
+            Err(msg) => self.status = Status::error(msg),
         }
     }
 
@@ -468,11 +566,12 @@ impl LexiCodeApp {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("热键 {HOTKEY_LABEL}"))
-                        .size(11.0)
-                        .weak(),
-                );
+                let label = if self.current_hotkey.is_some() {
+                    format!("热键 {}", self.hotkey_label)
+                } else {
+                    format!("热键 {}（未生效）", self.hotkey_label)
+                };
+                ui.label(egui::RichText::new(label).size(11.0).weak());
             });
         });
         ui.add_space(4.0);
@@ -627,7 +726,8 @@ impl LexiCodeApp {
                     ui.label(egui::RichText::new("怎么用").strong());
                     ui.add_space(2.0);
                     ui.label(format!(
-                        "1. 在任意应用里选中单词或代码标识符，按 {HOTKEY_LABEL} 直接取词；"
+                        "1. 在任意应用里选中单词或代码标识符，按 {} 直接取词；",
+                        self.hotkey_label
                     ));
                     ui.label("2. 或在上面的输入框输入后回车；");
                     ui.label("3. 解释会显示在这里，可朗读、复制或加入生词本。");
@@ -924,9 +1024,52 @@ impl LexiCodeApp {
         ui.add_space(6.0);
         ui.label(egui::RichText::new("数据与热键").strong().size(15.0));
         ui.add_space(4.0);
-        ui.label(format!(
-            "全局热键：{HOTKEY_LABEL}（在任意应用里选中文本后按下，自动复制并查询）"
-        ));
+
+        // 全局热键：输入框 + 「应用」（立即注销旧键、注册新键并写盘）。
+        let mut apply_hotkey = false;
+        ui.horizontal(|ui| {
+            ui.label("全局热键");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.draft.hotkey)
+                    .hint_text(hotkey::DEFAULT_HOTKEY)
+                    .desired_width(150.0),
+            );
+            apply_hotkey = ui
+                .button("应用")
+                .on_hover_text("立即切换全局热键（并写入 settings.json）")
+                .clicked();
+            if self.current_hotkey.is_some() {
+                ui.label(
+                    egui::RichText::new(format!("当前生效：{}", self.hotkey_label))
+                        .size(12.0)
+                        .weak(),
+                );
+            } else {
+                ui.label(
+                    egui::RichText::new("当前没有生效的全局热键")
+                        .size(12.0)
+                        .color(ui.visuals().error_fg_color),
+                );
+            }
+        });
+        ui.label(
+            egui::RichText::new(
+                "在任意应用里选中文本后按下热键即可取词（自动复制并查询）。写法：修饰键 + 主键，如 Ctrl+Alt+D、Ctrl+Shift+F9；修饰键 Ctrl / Alt / Shift / Win，主键 A–Z、0–9、F1–F12，至少要有一个修饰键。",
+            )
+            .size(12.0)
+            .weak(),
+        );
+        if let Some(err) = &self.hotkey_error {
+            ui.label(
+                egui::RichText::new(err)
+                    .size(12.0)
+                    .color(ui.visuals().error_fg_color),
+            );
+        }
+        if apply_hotkey {
+            self.apply_hotkey();
+        }
+
         ui.label(format!("设置文件：{}", settings::settings_path().display()));
         ui.label(format!("生词本：{}", settings::wordbook_path().display()));
         ui.add_space(6.0);
@@ -979,6 +1122,50 @@ impl eframe::App for LexiCodeApp {
 }
 
 // ---------------------------------------------------------------------- helpers
+
+/// 真正去动 `GlobalHotKeyManager` 的那一步（不碰 `self`；注册失败时把旧键注册回去）。
+///
+/// 返回 `Err((中文错误, 现在仍然生效的热键))`。
+fn try_switch_hotkey(
+    manager: Option<&GlobalHotKeyManager>,
+    old: Option<HotkeySpec>,
+    spec: HotkeySpec,
+) -> Result<(), (String, Option<HotkeySpec>)> {
+    let label = spec.display();
+    let Some(manager) = manager else {
+        return Err((
+            "全局热键管理器初始化失败，无法注册热键（重启程序再试）".to_string(),
+            None,
+        ));
+    };
+    if let Some(old) = old {
+        if let Err(e) = manager.unregister(old.to_hotkey()) {
+            return Err((format!("注销旧热键 {} 失败：{e}", old.display()), Some(old)));
+        }
+    }
+    match manager.register(spec.to_hotkey()) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let base = hotkey::describe_register_error(&e, &label);
+            match old {
+                Some(old) => match manager.register(old.to_hotkey()) {
+                    Ok(()) => Err((
+                        format!("{base}（已保留旧热键 {}）", old.display()),
+                        Some(old),
+                    )),
+                    Err(_) => Err((
+                        format!(
+                            "{base}；旧热键 {} 也没能恢复，请换一个组合再试",
+                            old.display()
+                        ),
+                        None,
+                    )),
+                },
+                None => Err((base, None)),
+            }
+        }
+    }
+}
 
 fn configure_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
