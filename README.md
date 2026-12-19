@@ -9,9 +9,9 @@ LexiCode 是一个在本地运行的 Windows 桌面词典 + 编程术语解释�
 
 > **项目状态（0.1.0，开发中）**
 >
-> - 已完成：`cargo test`（91 passed：51 单元 + 40 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check`、`cargo build --release` 全部通过（2026-12-20 00:01 本地记录；集成：term 10 / wordbook 12 / settings 6 / regression 6 / txt 6）；release 产物 `lexicode.exe` 11,804,160 字节（当前产物文件时间 2026-12-19 23:57:45）。
-> - 真机冒烟测试（A3）已通过：查词、生词本、朗读与停止朗读、`Ctrl+Alt+D` 热键取词（含窗口最小化/托盘隐藏后恢复）、设置保存与连接测试、CSV/Anki 往返均有本机验证记录；新增功能亦已在本机验证：TXT 解析与往返（用真实 82 行 `wordbook.txt` 与导出再导入，原生文件对话框未逐一点击）、应用图标（exe 资源嵌入 + 桌面快捷方式新图标）、关闭到托盘（工作集 71 MB → 11.6 MB，托盘左键恢复，菜单「退出」结束进程）、`--minimized` 静默启动、隐藏态热键恢复、开机自启动注册表写入/查询/删除往返（临时测试键已清理）。CI 在最近一次已推送提交 `1d804da` 上运行成功；本地新增改动提交后结果待核实；Release 工作流已配置但尚未发布，v0.1.0 尚无预编译包或安装包。
-> - 代码仓库：<https://github.com/qui-kong-qi/LexiCode>（2026-12-19 首次推送）；本文档按当前 `src/` 源码整理，最新行为以代码与实测为准。<!-- 状态更新于 2026-12-20 00:11 -->
+> - 已完成：`cargo test`（92 passed：52 单元 + 40 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check`、`cargo build --release` 全部通过（2026-12-20 00:16 本地记录；集成：term 10 / wordbook 12 / settings 6 / regression 6 / txt 6）；release 产物 `lexicode.exe` 11,807,744 字节（当前产物文件时间 2026-12-20 00:16:36）。
+> - 真机冒烟测试（A3）已通过：查词、生词本、朗读与停止朗读、`Ctrl+Alt+D` 热键取词（含窗口最小化/托盘隐藏后恢复）、设置保存与连接测试、CSV/Anki 往返均有本机验证记录；新增功能亦已在本机验证：TXT 解析与往返（用真实 82 行 `wordbook.txt` 与导出再导入，原生文件对话框未逐一点击）、应用图标（exe 资源嵌入 + 桌面快捷方式新图标）、关闭到托盘（工作集 71 MB → 11.6 MB，托盘左键恢复，菜单「退出」结束进程）、`--minimized` 静默启动、隐藏态热键恢复、开机自启动注册表写入/查询/删除往返（临时测试键已清理）、单实例与重复启动激活（可见窗、托盘隐藏、最小化、`--minimized` 四种状态下再次启动都恢复已有窗口并置前，第二个进程退出、进程数保持 1，2026-12-20 00:17–00:18）。CI 在最近一次已推送提交 `1d804da` 上运行成功；本地新增改动提交后结果待核实；Release 工作流已配置但尚未发布，v0.1.0 尚无预编译包或安装包。
+> - 代码仓库：<https://github.com/qui-kong-qi/LexiCode>（2026-12-19 首次推送）；本文档按当前 `src/` 源码整理，最新行为以代码与实测为准。<!-- 状态更新于 2026-12-20 00:19 -->
 
 ## 目录
 
@@ -62,6 +62,7 @@ LexiCode 把"取词 + 词根拆分 + 固定提示词 + 结构化输出 + 生词�
 - **全局热键取词（默认 `Ctrl+Alt+D`，可配置）**（`src/capture.rs`、`src/hotkey.rs`）：在任意应用选中文本后按热键，程序先等待修饰键（Ctrl/Alt/Shift/Win）全部松开（最多 800 毫秒），再模拟 `Ctrl+C` 并等待剪贴板更新后读取文本；只取第一行非空文本，最多 200 字符。**取到选区后会把操作前的剪贴板纯文本写回**（只支持纯文本，图片/富文本还原不了）；没选到内容时沿用原剪贴板并在状态栏提示「没有取到选区…」。取词在热键监听线程内完成，随后把 LexiCode 窗口恢复显示并聚焦到前台（窗口最小化或隐藏在托盘时都能恢复；Windows 上通过 Win32 API `FindWindowW` + `ShowWindow` + `SetForegroundWindow`，非 Windows 不自动恢复窗口）。
 - **从剪贴板取词**：不发送按键，直接读取当前剪贴板文本（第一行非空内容）并查询。
 - **后台驻留与系统托盘**（`src/tray.rs`，仅 Windows）：关闭主窗口不再退出，而是隐藏到托盘（不占任务栏）；单击/双击托盘图标打开窗口，右键菜单「打开 LexiCode」「退出」；隐藏时把工作集换出物理内存（`EmptyWorkingSet`）以降低后台占用；全局热键在隐藏/最小化时仍可取词并恢复窗口。托盘创建失败（或非 Windows）时降级为「关闭窗口即退出」。
+- **单实例运行**（`src/single_instance.rs`，仅 Windows）：同一登录会话内只允许运行一个 LexiCode；重复启动时不会打开第二个窗口，而是请求已有实例把主窗口恢复到前台并聚焦（优先向托盘窗口发送 `WM_APP + 2` 私有消息，复用托盘单击的显示流程；托盘窗口尚未建好时按窗口标题 `LexiCode` 兜底恢复），第二个进程随即退出，不建窗口、不占托盘、不注册热键。
 - **开机自动启动**（`src/autostart.rs`）：设置页「启动」行可勾选「开机自动启动（静默到托盘）」，写入当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值，内容为 `"<当前 exe 路径>" --minimized`；无需管理员权限。带 `--minimized` 启动时首帧后隐藏主窗口、只驻留托盘。
 - **应用图标**：窗口/任务栏图标使用 `assets/icon-64.rgba`；exe 内嵌图标由 `build.rs` 调用 Windows SDK 的 `rc.exe` 编译 `assets/lexicode.ico`（多尺寸 ico，桌面快捷方式与资源管理器图标随之生效）；找不到 `rc.exe` 时只打印 `cargo:warning` 并跳过，构建不受影响。图标资源由 `assets/make_icon.py`（Pillow）生成。
 - **设置**：API Key、Base URL、模型名、`max_tokens`、`temperature`、自动加入生词本、思考模式（默认关闭）、窗口置顶、固定窗口大小、全局热键（默认 `Ctrl+Alt+D`）、开机自动启动；支持保存并测试连接、恢复默认；API Key 默认以密码框显示，可勾选"显示"。
@@ -92,7 +93,7 @@ cargo run --release
 
 - `--release` 构建会隐藏控制台窗口（`src/main.rs` 中的 `windows_subsystem` 属性）；`cargo run`（debug）会显示控制台，便于查看启动错误。
 - 首次运行需要下载并编译依赖，耗时取决于网络与机器。
-- 也可以 `cargo build --release` 后直接运行 `target/release/lexicode.exe`（release 可执行文件此前已启动验证过；最新构建与真机验证以 lead 确认为准；0.1.0 尚未发布预编译的 GitHub Release 包；Release 工作流已配置，见「持续集成与发布」）。
+- 也可以 `cargo build --release` 后直接运行 `target/release/lexicode.exe`（release 可执行文件此前已启动验证过；最新构建与真机验证见「项目状态」；0.1.0 尚未发布预编译的 GitHub Release 包；Release 工作流已配置，见「持续集成与发布」）。
 - 需要静默启动到托盘时，可运行 `lexicode.exe --minimized`（开机自启动项用的就是这个参数）；若托盘创建失败，该参数会被忽略并正常显示窗口。
 - exe 已内嵌应用图标，可以自行为其创建桌面快捷方式，图标会取自 exe。
 
@@ -234,7 +235,7 @@ cargo run --release
 - **隐藏时的热键**：全局热键监听线程独立运行；按热键取词后会恢复并置前主窗口，结果正常显示。
 - **降级行为**：托盘创建失败时（或非 Windows 平台），关闭窗口即退出；此时 `--minimized` 会被忽略，窗口正常显示。
 - **开机自动启动**：在「设置」页「启动」行勾选「开机自动启动（静默到托盘）」并保存设置，程序会写入当前用户注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值，内容为 `"<当前 exe 路径>" --minimized`；不需要管理员权限。之后登录 Windows 会自动以 `--minimized` 启动：首帧后隐藏主窗口，只驻留托盘。保存设置时如果注册表操作失败，状态栏会提示「设置已保存到 …；但开机启动设置失败：…」。取消勾选并保存会删除该注册表值。旧版 `settings.json` 没有该字段时按 `false` 处理。
-- **无单实例限制**：目前可以同时启动多个实例；多个实例会争用同一个全局热键，后启动的实例会提示注册失败，托盘图标也可能冲突。单实例与激活旧窗口属于后续计划。
+- **单实例**：Windows 上同一登录会话只允许运行一个实例。再次启动（包括 `--minimized` 或托盘已驻留时）不会打开第二个窗口，而是把已有主窗口恢复到前台并聚焦，第二个进程直接退出，不注册热键、不占托盘。单实例检查本身失败（系统 API 报错）时程序会记录错误并继续启动。
 
 ### 查词页
 
@@ -381,12 +382,12 @@ serde<TAB>序列化库<br>带换行
 
 - **取词方式**：依赖模拟 `Ctrl+C` + 剪贴板，没有实现 Windows UI Automation 取词。**取到选区后只还原操作前的纯文本剪贴板**；图片、富文本等非纯文本内容无法还原；无选区/响应慢时沿用原剪贴板（状态栏会提示「没有取到选区…」），剪贴板也为空时提示「没有取到文本」。按热键后需先松开 Ctrl/Alt 等修饰键（程序最多等 800 毫秒），再发送 `Ctrl+C`；极少数不接受 `Ctrl+C` 的应用/终端可能取不到词，可手动复制后用「从剪贴板取词」。
 - **词条清理**：输入与取词都会去掉词条首尾的空白与常见标点（引号、反引号、`()`、`[]`、`{}`、逗号、句号、分号、冒号、问号、叹号及对应全角标点等）。尖括号按成对最外层处理：`Vec<T>`、`Option<Vec<T>>`、`HashMap<String, Vec<u8>>` 保持原样；只有最外层成对且中途没有提前闭合的 `<...>` 才会剥掉一层（`<Vec<T>>` → `Vec<T>`、`<div>` → `div`、`(Vec<T>)` → `Vec<T>`）。
-- **热键**：可通过设置页配置（规则见上），但仅程序运行期间有效；启动时热键非法会回退默认，被占用或管理器初始化失败时该功能不可用（窗口照常打开并提示），可在设置页换组合重试。没有单实例限制：同时启动多个实例会争用同一个热键与托盘图标。
-- **窗口行为**：热键取词在监听线程内完成取词并恢复窗口（模拟 `Ctrl+C` 之后执行，窗口最小化或隐藏在托盘时也能恢复）；Windows 上用 Win32 原生 API 恢复并置前，但按标题 `LexiCode` 查找主窗口且受系统前台锁定策略影响，多实例、窗口标题变化或其它程序全屏/占用前台时可能恢复失败或抢不到焦点。通过输入框、剪贴板取词或生词本操作不会主动弹出窗口。窗口置顶/固定大小可配置；固定大小会禁用缩放边框与最大化按钮，若固定时窗口已最大化会先还原。
-- **托盘与后台**：系统托盘仅 Windows 实现；非 Windows 平台没有托盘，关闭窗口即退出。Windows 上托盘创建失败时同样降级为关闭即退出，`--minimized` 被忽略。隐藏到托盘后不占任务栏，`EmptyWorkingSet` 只是尽量把工作集换出物理内存（效果取决于系统）。没有单实例、托盘自启动以外的系统服务或安装包。
+- **热键**：可通过设置页配置（规则见上），但仅程序运行期间有效；启动时热键非法会回退默认，被占用或管理器初始化失败时该功能不可用（窗口照常打开并提示），可在设置页换组合重试。
+- **窗口行为**：热键取词在监听线程内完成取词并恢复窗口（模拟 `Ctrl+C` 之后执行，窗口最小化或隐藏在托盘时也能恢复）；Windows 上用 Win32 原生 API 恢复并置前，按标题 `LexiCode` 查找主窗口，受窗口标题变化、系统前台锁定策略或其它程序全屏/占用前台影响，可能恢复失败或抢不到焦点。通过输入框、剪贴板取词或生词本操作不会主动弹出窗口。窗口置顶/固定大小可配置；固定大小会禁用缩放边框与最大化按钮，若固定时窗口已最大化会先还原。
+- **托盘与后台**：系统托盘仅 Windows 实现；非 Windows 平台没有托盘，关闭窗口即退出。Windows 上托盘创建失败时同样降级为关闭即退出，`--minimized` 被忽略。隐藏到托盘后不占任务栏，`EmptyWorkingSet` 只是尽量把工作集换出物理内存（效果取决于系统）。没有安装包、自动更新或其他常驻系统服务。
 - **开机自动启动**：仅 Windows；写入当前用户 `HKCU\...\Run` 的 `LexiCode` 值（需要能写当前用户注册表）；值内容指向"保存设置时"的当前 exe 路径，移动 exe 或更换构建目录后需要重新保存设置；失败时只在状态栏提示，不会自动重试。
 - **应用图标**：exe 图标由 `build.rs` 调用 Windows SDK 的 `rc.exe` 编译 `assets/lexicode.ico` 得到；非 MSVC 工具链或找不到 `rc.exe` 时会打印 `cargo:warning` 并跳过，此时 exe 没有内嵌图标（窗口图标仍由 `assets/icon-64.rgba` 提供，托盘图标回退为系统默认图标）。`assets/make_icon.py` 仅面向 Windows（使用系统字体），重新生成图标需要 Python + Pillow。
-- **发布形态**：仓库已推送到 GitHub；`.github/workflows/ci.yml` 与 `release.yml` 已配置，但 CI 的运行结果与 Release 工作流尚未在本文档中核实；没有安装包与自动更新；`release.yml` 在推送 `v*` tag 时构建 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`，另附 `.sha256`），尚未真正发布过 Release，因此目前没有可直接下载的预编译包（需要从源码构建）。
+- **发布形态**：仓库已推送到 GitHub；`.github/workflows/ci.yml` 与 `release.yml` 已配置；CI 在最近一次已推送提交 `1d804da` 上运行成功（本地新改动提交后待核实），Release 工作流尚未实跑；没有安装包与自动更新；`release.yml` 在推送 `v*` tag 时构建 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`，另附 `.sha256`），尚未真正发布过 Release，因此目前没有可直接下载的预编译包（需要从源码构建）。
 - **请求方式**：非流式，模型返回完整内容后才显示，期间只显示"模型思考中…"；总超时 120 秒。同一时间只处理一个查询；切换词条后迟到的旧结果会被丢弃，不会覆盖当前词条的解释。开启深度思考仅对 DeepSeek 官方接口生效，可能明显变慢并消耗更多 token；输出达到 `max_tokens` 上限时末尾会追加 ⚠️ 截断提醒。
 - **生词本缓存**：已保存在生词本里的词在普通查词/热键取词时会直接返回旧解释，不会自动请求模型刷新，需要点「重新解释」。重新解释也不会自动覆盖已有解释，除非开启「自动加入生词本」或手动再点「加入生词本」。
 - **删除**：生词本删除立即生效，没有二次确认。
@@ -402,13 +403,13 @@ serde<TAB>序列化库<br>带换行
 - **词条长度**：上限 200 字符；热键取词与「从剪贴板取词」只取第一行非空文本并截断到 200 字符。
 - **配置与安全**：API Key 以明文保存在 `settings.json`；请不要把该文件提交到仓库或发给他人；通过 `DEEPSEEK_API_KEY` 兜底的 Key 只在本次运行使用，保存设置时不会写入 `settings.json`（见「环境变量兜底」），但手动填入的 Key 仍会明文保存。
 - **仓库卫生**：`.gitignore` 已忽略 `settings.json`、`*.db`、`.lexicode/`、`audio/` 等本地运行数据；它们默认位于 `%APPDATA%\LexiCode`，仍请勿强行把副本或 API Key 提交进仓库（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
-- **验证状态**：2026-12-19 23:56 本地记录：`cargo test` 91 passed（51 单元 + 40 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings` 通过；A3 真机冒烟测试已通过（针对当时的功能）；最新一批功能（TXT 导入导出、图标、托盘后台、开机自启动）的 release 构建与真机验证均已通过（2026-12-19 23:48–2026-12-20 00:03 本地记录）；CI 在最近一次已推送提交 `1d804da` 上成功，本地新改动推送后结果待核实；Release 工作流已配置但尚未发布。
+- **验证状态**：2026-12-20 00:16 本地记录：`cargo test` 92 passed（52 单元 + 40 集成）、`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo build --release` 通过（当前 exe 11,807,744 字节，文件时间 2026-12-20 00:16:36）；A3 真机冒烟测试已通过（针对当时的功能）；最新一批功能（TXT 导入导出、图标、托盘后台、开机自启动、单实例与重复启动激活）的 release 构建与真机验证均已通过（2026-12-19 23:48–2026-12-20 00:18 本地记录）；C-续4 的单实例部分已完成（2026-12-20 00:16），热键注册失败的提示卡/「重试注册」按钮与冲突白名单进程尚未实现（当前热键冲突需在设置页手动换键）；CI 在最近一次已推送提交 `1d804da` 上成功，本地新改动推送后结果待核实；Release 工作流已配置但尚未发布。
 
 ### 后续方向（尚未实现）
 
 以下只是规划中的想法，**当前版本都没有实现**；v0.2 的详细设计见 [docs/roadmap-v0.2.md](docs/roadmap-v0.2.md)：
 
-- 单实例运行：再次启动时激活已有窗口；注册失败提示卡 / 重试 / 换键
+- 热键注册失败提示卡 /「重试注册」按钮 / 冲突白名单进程（C-续4 剩余部分；单实例与重复启动激活已有窗口已实现，当前热键冲突需在设置页手动换键）
 - 界面主题与配色美化
 - 简洁 / 详解两档输出、展示 token 用量、查询缓存（省 token）
 - 音频改进：Edge TTS 可选 + 本地 WAV 缓存
@@ -421,11 +422,12 @@ serde<TAB>序列化库<br>带换行
 
 | 路径 | 说明 |
 | --- | --- |
-| `src/main.rs` | 程序入口：读取设置、按 `--minimized` 决定是否静默启动；注册全局热键（可配置，失败不退出并在窗口内提示）；设置窗口图标、置顶/固定大小与初始可见性；启动 eframe |
-| `src/lib.rs` | 导出库模块，供 `main.rs` 与集成测试复用 |
+| `src/main.rs` | 程序入口：最先做单实例检查（已有实例则激活其窗口后退出）；读取设置、按 `--minimized` 决定是否静默启动；注册全局热键（可配置，失败不退出并在窗口内提示）；设置窗口图标、置顶/固定大小与初始可见性；启动 eframe |
+| `src/lib.rs` | 导出库模块（含 `single_instance`），供 `main.rs` 与集成测试复用 |
+| `src/single_instance.rs` | 单实例保护（仅 Windows 真正生效）：命名互斥量 `Local\LexiCode.SingleInstance`；重复启动时向托盘窗口发送私有消息 `WM_APP + 2`（托盘未就绪时按窗口标题兜底）激活已有窗口后退出 |
 | `src/app.rs` | egui 界面：查词 / 生词本 / 设置三个页签；后台线程与 `mpsc` channel；热键监听线程内取词并恢复窗口；托盘消息轮询、关闭拦截（隐藏到托盘）与退出；Markdown 渲染 |
 | `src/hotkey.rs` | 全局热键的解析、格式化与注册错误中文文案（默认 `Ctrl+Alt+D`） |
-| `src/tray.rs` | 系统托盘（仅 Windows）：托盘图标、左键/双击打开、右键菜单「打开 LexiCode / 退出」、隐藏时 `EmptyWorkingSet` 降低后台占用；非 Windows 为空实现 |
+| `src/tray.rs` | 系统托盘（仅 Windows）：托盘图标、左键/双击打开、右键菜单「打开 LexiCode / 退出」、隐藏时 `EmptyWorkingSet` 降低后台占用；托盘窗口接收单实例的显示请求（`WM_APP + 2`）；非 Windows 为空实现 |
 | `src/autostart.rs` | 开机自启动：读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值（`"<exe>" --minimized`） |
 | `src/llm.rs` | OpenAI 兼容 `/chat/completions` 客户端：`explain()` 与 `ping()`，系统提示词，`thinking` 开关与输出截断提醒 |
 | `src/term.rs` | 词条规范化（保留泛型尖括号）、标识符拆分、TTS 朗读形式 |
@@ -451,7 +453,7 @@ cargo run --release
 ```
 
 - `cargo fmt --all -- --check` 只检查格式，不改文件（适合 CI）。
-- 当前基线（2026-12-19 23:56 本地实测）：`cargo test` **91 passed**（51 单元 + 40 集成）、`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 通过；`cargo build --release` 通过（当前 exe 11,804,160 B，文件时间 2026-12-19 23:57:45），最新功能真机验证见「项目状态」。上述记录来自本地开发过程，**本文档撰写时未运行 `cargo`**，复核请以本机实际输出为准。
+- 当前基线（2026-12-20 00:16 本地实测）：`cargo test` **92 passed**（52 单元 + 40 集成）、`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 通过；`cargo build --release` 通过（当前 exe 11,807,744 B，文件时间 2026-12-20 00:16:36），最新功能真机验证见「项目状态」。上述记录来自本地开发过程，**本文档撰写时未运行 `cargo`**，复核请以本机实际输出为准。
 - 首次 `cargo run --release` 需要下载依赖并编译，耗时较长。
 - 重新生成图标（可选，需要 Python + Pillow）：
 
@@ -468,9 +470,9 @@ py -3 assets/make_icon.py
 
 ### 测试
 
-- 单元测试位于 `src/` 各模块的 `#[cfg(test)]` 中，共 51 个：`app` 4、`autostart` 2、`capture` 6、`hotkey` 9、`llm` 7、`settings` 3、`term` 6、`wordbook` 14，覆盖标识符拆分与泛型尖括号保留、提示词构造、错误解析、`thinking` 请求体构造与端点判断、SQLite upsert、CSV/Anki/TXT 往返与转义、剪贴板取词判定与来源、热键解析/错误文案、自启动命令、环境变量 Key 不落盘、窗口与热键设置兼容、捕获文本清理与 Markdown 预览等。
+- 单元测试位于 `src/` 各模块的 `#[cfg(test)]` 中，共 52 个：`app` 4、`autostart` 2、`capture` 6、`hotkey` 9、`llm` 7、`settings` 3、`single_instance` 1、`term` 6、`wordbook` 14，覆盖标识符拆分与泛型尖括号保留、提示词构造、错误解析、`thinking` 请求体构造与端点判断、SQLite upsert、CSV/Anki/TXT 往返与转义、剪贴板取词判定与来源、热键解析/错误文案、自启动命令、环境变量 Key 不落盘、窗口与热键设置兼容、单实例互斥量独占与释放后可重新获取、捕获文本清理与 Markdown 预览等。
 - 集成测试位于 `tests/`，共 40 个：`term_integration.rs`（10）、`wordbook_integration.rs`（12）、`settings_integration.rs`（6）、`regression_integration.rs`（6）、`txt_integration.rs`（6），通过 `lexicode` 库的公开接口覆盖配置默认值与 `endpoint()`、标识符处理、SQLite 持久化、导入导出与回归场景；其中 `txt_integration.rs` 覆盖桌面风格 TSV、block 往返保留 Markdown/标记行/转义行、纯词列表、重复导入更新不重复、词条中制表符/换行转义、缺失文件报错；`regression_integration.rs` 覆盖 CSV 导出再导入解释完全相等（`==`）与多次往返稳定、`word`/`term` 数据行保留、Anki 保留 `#define`/`#include` 并跳过 6 个元信息头、`Settings.thinking` 序列化与默认 `false`、旧 `settings.json`（无 `thinking` 字段）反序列化。集成测试约定只新增 `tests/*.rs`，不改 `src/` 去迁就测试。
-- 2026-12-19 23:56 本地 `cargo test` 记录：**91 passed**（51 单元 + 40 集成），exit=0；`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 通过。上述结果来自本地开发记录，本文档作者未运行 `cargo`，重新运行请以实际输出为准。
+- 2026-12-20 00:16 本地 `cargo test` 记录：**92 passed**（52 单元 + 40 集成），exit=0；`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo build --release` 通过。上述结果来自本地开发记录，本文档作者未运行 `cargo`，重新运行请以实际输出为准。
 - 测试**离线**运行：不调用真实 LLM 或需要 API Key 的外部接口；需要数据库的测试使用内存 SQLite（`Wordbook::open_in_memory()`）或临时目录下的独立文件，需要文件的测试在结束时清理。
 - 修复 bug 或新增功能时请补充对应测试；不要用真实 Key 写测试。
 

@@ -2,18 +2,18 @@
 
 感谢你愿意改进 LexiCode！本文说明如何报告问题、提交代码以及本地开发约定。项目定位与使用说明见 [README.md](README.md)。
 
-- 项目当前处于 0.1.0 早期阶段：本地开发记录（2026-12-19 23:56）`cargo test` 为 91 passed（51 单元 + 40 集成），`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 通过；仓库已推送至 GitHub，CI 在最近一次已推送提交 `1d804da` 上成功（Release 工作流已配置但尚未发布），最新一批功能（TXT 导入导出、应用图标、系统托盘与开机自启动）的 release 构建与真机验证均已通过（2026-12-20 00:01–00:03 本地记录）；最新状态以 [README.md](README.md) 顶部的「项目状态」与「开发」章节为准。
+- 项目当前处于 0.1.0 早期阶段：本地开发记录（2026-12-20 00:16）`cargo test` 为 92 passed（52 单元 + 40 集成），`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 通过；仓库已推送至 GitHub，CI 在最近一次已推送提交 `1d804da` 上成功（Release 工作流已配置但尚未发布），最新一批功能（TXT 导入导出、应用图标、系统托盘与开机自启动、单实例与重复启动激活）的 release 构建与真机验证均已通过（2026-12-20 00:01–00:18 本地记录）；最新状态以 [README.md](README.md) 顶部的「项目状态」与「开发」章节为准。
 - 参与本项目即表示你同意你的贡献以 [MIT License](LICENSE) 授权。
 
 ## 报告问题
 
 ### Bug 报告
 
-- 先搜索已有 Issue，确认不是重复问题；并先阅读 [README 的「已知限制与后续方向」](README.md#已知限制与后续方向)。例如：取词仍依赖模拟 `Ctrl+C` 且未实现 UI Automation、剪贴板只还原纯文本、无单实例/安装包/自动更新、请求非流式、热键仅在程序运行时有效、多实例会争用热键与托盘等，目前都是已知限制，不是新 Bug；v0.2 已规划事项见 [docs/roadmap-v0.2.md](docs/roadmap-v0.2.md)。
+- 先搜索已有 Issue，确认不是重复问题；并先阅读 [README 的「已知限制与后续方向」](README.md#已知限制与后续方向)。例如：取词仍依赖模拟 `Ctrl+C` 且未实现 UI Automation、剪贴板只还原纯文本、无安装包/自动更新、请求非流式、热键仅在程序运行时有效、热键冲突时需手动换键（启动注册失败提示卡/重试尚未实现）等，目前都是已知限制，不是新 Bug；v0.2 已规划事项见 [docs/roadmap-v0.2.md](docs/roadmap-v0.2.md)。
 - 使用 [Bug 报告模板](.github/ISSUE_TEMPLATE/bug_report.md) 提交，写清：
   - 复现步骤（越具体越好，附上词条示例）
   - 期望行为与实际行为
-  - 环境：Windows 版本、LexiCode 版本或 commit、是否自行构建、模型名与 Base URL（**不要写 API Key**）、触发方式（输入框 / 热键 / 系统托盘 / 剪贴板 / 生词本导入导出 / 开机自启动）
+  - 环境：Windows 版本、LexiCode 版本或 commit、是否自行构建、模型名与 Base URL（**不要写 API Key**）、触发方式（输入框 / 热键 / 系统托盘 / 剪贴板 / 生词本导入导出 / 开机自启动 / 重复启动）
   - 状态栏原文或错误信息；截图请先遮挡 API Key 与私人内容
 - 如果模型返回异常，请附上使用的模型名和脱敏后的错误文本。
 
@@ -67,7 +67,7 @@ cargo run --release
 
 - `cargo run`（debug）会显示控制台窗口，便于查看启动错误与 `eprintln!` 输出；`cargo run --release` 不显示控制台。
 - 首次构建需要下载并编译依赖，耗时较长。
-- 当前记录（2026-12-19 23:56 本地实测）已通过上述检查：`cargo test` 为 91 passed（51 单元 + 40 集成），`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 也通过；最新一批功能（TXT、图标、托盘、开机自启）的 release 构建与真机验证均已通过（2026-12-20 00:01–00:03 本地记录），CI 在已推送提交 `1d804da` 上成功，之后提交的运行结果以实际为准。如果你的环境或改动导致失败，请先排查并在 PR 中附上实际输出，不要通过删除测试、放宽 lint 或忽略错误来让检查"通过"。
+- 当前记录（2026-12-20 00:16 本地实测）已通过上述检查：`cargo test` 为 92 passed（52 单元 + 40 集成），`cargo fmt --all -- --check` 与 `cargo clippy --all-targets -- -D warnings` 也通过；最新一批功能（TXT、图标、托盘、开机自启、单实例与重复启动激活）的 release 构建与真机验证均已通过（2026-12-20 00:01–00:18 本地记录），CI 在已推送提交 `1d804da` 上成功，之后提交的运行结果以实际为准。如果你的环境或改动导致失败，请先排查并在 PR 中附上实际输出，不要通过删除测试、放宽 lint 或忽略错误来让检查"通过"。
 
 ### 持续集成与发布
 
@@ -77,10 +77,10 @@ cargo run --release
 ## 测试要求
 
 - **测试必须离线**：`cargo test` 不得访问网络、不得调用真实 LLM、不得需要 API Key 或付费服务。
-- 当前本地基线为 91 个用例（51 个 `src/` 单元测试 + 40 个 `tests/` 集成测试）；集成测试分布：`term_integration.rs` 10、`wordbook_integration.rs` 12、`settings_integration.rs` 6、`regression_integration.rs` 6、`txt_integration.rs` 6；单元测试分布：`app` 4、`autostart` 2、`capture` 6、`hotkey` 9、`llm` 7、`settings` 3、`term` 6、`wordbook` 14。新增或调整测试后请运行 `cargo test` 并在 PR 中附上实际结果。
+- 当前本地基线为 92 个用例（52 个 `src/` 单元测试 + 40 个 `tests/` 集成测试）；集成测试分布：`term_integration.rs` 10、`wordbook_integration.rs` 12、`settings_integration.rs` 6、`regression_integration.rs` 6、`txt_integration.rs` 6；单元测试分布：`app` 4、`autostart` 2、`capture` 6、`hotkey` 9、`llm` 7、`settings` 3、`single_instance` 1、`term` 6、`wordbook` 14。新增或调整测试后请运行 `cargo test` 并在 PR 中附上实际结果。
 - 需要数据库的测试使用内存库 `Wordbook::open_in_memory()`；需要文件的测试使用系统临时目录，并在结束时清理。
 - 与网络/LLM 相关的逻辑请拆出可单测的纯函数（例如提示词构造、错误解析），用模拟数据测试；不要用真实 Key 写集成测试。
-- 涉及热键、TTS、剪贴板、系统托盘、开机自启动等系统能力的测试，不应依赖真实桌面操作、托盘状态或发声设备，无法稳定自动化时请改为测试纯函数部分（例如热键解析、取词判定、自启动命令构造）；不要在测试中真实修改用户的注册表 `Run` 项或 `%APPDATA%` 配置。
+- 涉及热键、TTS、剪贴板、系统托盘、单实例、开机自启动等系统能力的测试，不应依赖真实桌面操作、托盘状态或发声设备，无法稳定自动化时请改为测试纯函数部分（例如热键解析、取词判定、自启动命令构造、互斥量命名）；不要在测试中真实修改用户的注册表 `Run` 项或 `%APPDATA%` 配置。
 - 不提交测试产生的临时文件。
 
 ## 代码风格与约定
@@ -90,7 +90,7 @@ cargo run --release
 - 注释可以英文或中文，但请说明"为什么"而不是复述代码。
 - 优先使用标准库与现有依赖；不要无理由新增依赖或升级版本。确需新增/升级时，请在 Issue 或 PR 中说明理由、体积与安全影响。
 - 用户输入与模型输出都可能包含任意文本：不要在日志、报错或状态栏打印 API Key 或整段用户数据。
-- `#[cfg(windows)]` 或独立模块承载平台相关代码（取词、TTS、托盘、自启动、窗口恢复），保持代码在非 Windows 目标上也能通过 `cargo check`/`cargo clippy`（非 Windows 平台未做运行适配与验证）。
+- `#[cfg(windows)]` 或独立模块承载平台相关代码（取词、TTS、托盘、单实例、自启动、窗口恢复），保持代码在非 Windows 目标上也能通过 `cargo check`/`cargo clippy`（非 Windows 平台未做运行适配与验证）。
 - 不要修改无关文件，不要顺手重构或格式化。
 
 ## 提交信息

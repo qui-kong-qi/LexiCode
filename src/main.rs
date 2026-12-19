@@ -7,11 +7,29 @@ use lexicode::app::{self, HotkeyStartup};
 use lexicode::autostart;
 use lexicode::hotkey;
 use lexicode::settings::Settings;
+use lexicode::single_instance;
 
 use eframe::egui;
 use global_hotkey::GlobalHotKeyManager;
 
 fn main() -> eframe::Result<()> {
+    // 单实例：已有 LexiCode 在跑时，请它把主窗口恢复到前台，然后自己直接退出。
+    // `guard` 必须活到 `main` 结束，否则互斥量会提前释放、允许第二个实例出现。
+    let _guard = match single_instance::acquire() {
+        Ok(Some(guard)) => Some(guard),
+        Ok(None) => {
+            let activated = single_instance::activate_existing();
+            if !activated {
+                eprintln!("LexiCode 已在运行，但没能找到它的主窗口。");
+            }
+            return Ok(());
+        }
+        Err(e) => {
+            eprintln!("单实例检查失败，继续启动：{e}");
+            None
+        }
+    };
+
     // 窗口置顶 / 固定大小 / 热键都由 settings.json 决定（顶栏「置顶」按钮与设置页保存后会热更新）。
     let startup = Settings::load();
     // 开机自启动时带 `--minimized`：启动后只驻留托盘，不弹主窗口。

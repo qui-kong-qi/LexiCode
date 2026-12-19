@@ -9,6 +9,7 @@ pub mod capture;
 pub mod hotkey;
 pub mod llm;
 pub mod settings;
+pub mod single_instance;
 pub mod term;
 pub mod tray;
 pub mod tts;

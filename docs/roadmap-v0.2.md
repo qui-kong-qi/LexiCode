@@ -1,8 +1,8 @@
 # LexiCode v0.2 路线图与设计
 
 > 记录用户 2026-12-19 22:32 的新要求（`m01003`）以及 Codex / dsh 商量后的实现方案。
-> **状态（按 2026-12-19 23:57 源码与 lead 23:57/00:03 同步更新；00:10 复核）**：本文已不是「全部未实现」的设计稿——C-续2（置顶/固定大小）、C-续3（热键可配置）、§6.3 A-续3（GitHub 推送）、D-续4（TXT 导入导出）、托盘常驻/关闭到托盘/开机自启/图标（lead，23:50–23:57）均已落地，且不少实现细节与下面的设计稿不同（各节以「状态」引用标明）；**未实现**：C-续4（单实例/冲突提示/重试/白名单）、C-续1（UI/theme）、C-续5（档位/usage/max_tokens）、C-续6（查询缓存）、D-续2（解释语言）、D-续1（数据目录）、C-续7（音频）、D-续3（i18n）、C-续8（发布），以及 UIA 取词。实现由 Codex/lead 负责，dsh 负责测试与文档同步；源码与本文冲突时以源码与 `docs/ARCHITECTURE.md` 为准。
-> 相关文件：`src/main.rs`、`src/app.rs`、`src/settings.rs`、`src/llm.rs`、`src/tts.rs`、`src/wordbook.rs`、`src/capture.rs`、`src/hotkey.rs`、`src/tray.rs`、`src/autostart.rs`、`docs/分工详情单.md` §13/§13.1、`docs/ARCHITECTURE.md`、`docs/PROMPT.md`。
+> **状态（按 2026-12-20 00:16 源码与 lead 00:16–00:18 同步更新；00:27 复核）**：本文已不是「全部未实现」的设计稿——C-续2（置顶/固定大小）、C-续3（热键可配置）、§6.3 A-续3（GitHub 推送）、D-续4（TXT 导入导出）、托盘常驻/关闭到托盘/开机自启/图标（lead，23:50–23:57）均已落地，且不少实现细节与设计稿不同（各节以「状态」引用标明）；**C-续4 单实例部分已完成**（lead 2026-12-20 00:15–00:16：命名互斥量 + 托盘 `WM_APP+2` 激活旧窗口；真机双开/托盘/最小化/`--minimized` 均通过）；**未实现/待做**：C-续4 剩余（启动注册失败提示卡 + 「重试注册」/换键、可选冲突白名单）、C-续1（UI/theme）、C-续5（档位/usage/max_tokens）、C-续6（查询缓存）、D-续2（解释语言）、D-续1（数据目录）、C-续7（音频）、D-续3（i18n）、C-续8（发布），以及 UIA 取词。测试 **92 passed = 52 单元 + 40 集成**，release exe **11,807,744 B、mtime 2026-12-20 00:16:36**（lead 00:16 实测）。实现由 Codex/lead 负责，dsh 负责测试与文档同步；源码与本文冲突时以源码与 `docs/ARCHITECTURE.md` 为准。
+> 相关文件：`src/main.rs`、`src/app.rs`、`src/settings.rs`、`src/llm.rs`、`src/tts.rs`、`src/wordbook.rs`、`src/capture.rs`、`src/hotkey.rs`、`src/tray.rs`、`src/autostart.rs`、`src/single_instance.rs`、`docs/分工详情单.md` §13/§13.1、`docs/ARCHITECTURE.md`、`docs/PROMPT.md`。
 
 ## 0. 用户要求（原话要点）
 
@@ -80,18 +80,18 @@
 
 ### 2.4 热键冲突处理（任务 C-续4）
 
-> 状态（2026-12-19 23:57 源码）：**未实现（C-续4 待做，为 v0.2 下一项）**。当前 `main.rs:30-54` 在 manager 初始化/注册失败时都不退出：初始化失败记 `manager = None` 并 `eprintln!`；注册失败把 `hotkey::describe_register_error` 的中文错误放进 `HotkeyStartup.error`；`app.rs:166-170` 只在状态栏为空时显示热键错误（数据库错误优先）；状态栏右侧显示「热键 X（未生效）」。**没有**「重试注册」提示卡、冲突白名单/结束占用进程、单实例锁；改键可在设置页手动完成（见 §2.3）。托盘/关闭到托盘/开机自启已在 23:50–23:57 落地（见 §2.9），但仍缺单实例与冲突提示。
+> 状态（2026-12-20 00:16 源码与 lead 00:16–00:18 同步）：**部分完成（C-续4）**。**单实例已由 lead 于 2026-12-20 00:15–00:16 实现**：命名互斥量 `Local\LexiCode.SingleInstance`（`src/single_instance.rs`，`CreateMutexW` + `GetLastError()==ERROR_ALREADY_EXISTS`；`InstanceGuard` 存活期间持锁、`Drop` 时 `CloseHandle`）；第二实例不建窗口/不注册热键/不建托盘，`activate_existing()` 最多等约 5 秒（50×100ms），优先 `FindWindowW("LexiCodeTray", null)` + `PostMessageW(WM_APP+2)`（旧实例托盘窗口的 `SHOW_REQUEST_MESSAGE` 分支 → `request_show()` → `show_window` 正常显示流程），托盘窗口还没建好时兜底 `FindWindowW(null, "LexiCode")` 恢复（`IsIconic?SW_RESTORE:SW_SHOW`）+ `SetForegroundWindow`，随后第二实例 `exit 0`；`main` 开头取锁、`guard` 活到 `main` 结束；`tray.rs` 新增 `TRAY_WINDOW_CLASS`/`SHOW_REQUEST_MESSAGE`，`Cargo.toml` 增加 `Win32_Security`。真机（00:17–00:18）双开/关闭到托盘/最小化/`--minimized` 四种场景均保持进程数 1 且旧窗口恢复前台。**仍待做**：启动注册失败只把中文错误放状态栏/设置页（`main.rs` manager 初始化/注册失败均不退出），可手动换键（「应用」会先注销旧键再注册新键并回滚）；没有「重试注册」提示卡、没有冲突白名单/结束占用进程，当前热键冲突仍只能设置页手动换键（`try_switch_hotkey` 逻辑未变，见 §2.3）。托盘/关闭到托盘/开机自启已在 23:50–23:57 落地（见 §2.9）。
 
 设计稿写作时的现状：`main.rs` 里 `GlobalHotKeyManager::new()` 失败只 `eprintln` 后置 `None`；`register` 失败只是 `hotkey_ok=false`，状态栏提示「注册失败（可能被其他程序占用），请手动复制后用『从剪贴板取词』」。
 
 按用户要求拆成三层：
 
-1. **先关掉旧版 LexiCode（自己人）**
-   - 启动时用命名互斥量 `Local\LexiCode.SingleInstance`（`CreateMutexW`，`windows` crate `Win32_System_Threading`）：若 `GetLastError() == ERROR_ALREADY_EXISTS`，说明已有实例在跑。
-   - 用 `FindWindowW(None, "LexiCode")` 找到旧窗口并 `PostMessageW(hwnd, WM_CLOSE, 0, 0)` 请求其正常关闭（旧实例会保存设置后退出）；新实例最多等 2 秒（每 100ms 重试 `FindWindowW`，直到窗口消失），然后创建自己的窗口并注册热键。复用现有 `restore_window_native` 的 `FindWindowW` 经验。
-   - 若 2 秒后旧窗口仍在（例如标题被改、卡死），弹窗/状态提示「检测到旧的 LexiCode 仍在运行，请手动关闭后重试」，不强行 `TerminateProcess` 旧实例（避免丢数据）。
-   - 效果：用户双击两次 exe，或旧实例最小化后重新打开，只会留下新实例，不会出现「热键被自己占用」。
-   - 备注：单实例判断在 `main.rs` 开头、创建任何窗口之前做；被关闭的旧实例不应弹「注册失败」提示。
+1. **单实例（已实现，2026-12-20 00:15–00:16，lead）—— 实际实现与修订设计**
+   - 启动时在 `main.rs` 最开头用命名互斥量 `Local\LexiCode.SingleInstance`（`src/single_instance.rs`，`CreateMutexW` + `GetLastError() == ERROR_ALREADY_EXISTS`；`InstanceGuard` 持有句柄，`Drop` 时 `CloseHandle`）。
+   - 若已有实例（`Ok(None)`）：第二实例**不创建窗口、不注册热键、不占托盘**，调用 `activate_existing()` 请旧实例把主窗口恢复到前台，然后自己 `return Ok(())` 退出；旧实例继续运行、保留原状态与热键，不重新装热键、不杀旧实例。多开 exe 或旧实例最小化/隐藏到托盘时再次启动，效果都是旧窗口恢复前台，任务管理器始终一个 `lexicode.exe`。
+   - 激活方式（`activate_existing_native(50, 100ms)`，最多约 5 秒）：优先 `FindWindowW("LexiCodeTray", null)` 找到旧实例托盘窗口并 `PostMessageW(hwnd, WM_APP+2, 0, 0)`（`tray::SHOW_REQUEST_MESSAGE`），旧实例 `tray_wnd_proc` 命中后走与托盘单击相同的 `request_show()` → `show_window` 流程（`Visible(true)` + `Focus` + `restore_window_now`）；托盘窗口还没建好（如旧实例刚启动）或托盘不可用时，兜底 `FindWindowW(null, "LexiCode")` 按 `IsIconic` 选 `SW_RESTORE`/`SW_SHOW` 再 `SetForegroundWindow`。
+   - 与早期设计稿的差异：原方案是「旧实例收到 `WM_CLOSE` 后关闭、新实例创建窗口并注册热键」（需要等旧窗口消失、可能重装热键、状态重建）；实际实现改为**激活旧窗口、不杀旧实例、不重新装热键**（用户原意「不要同时开两个一样的软件」，且热键不被自己占用、已保存状态不丢）。`main` 只有 `acquire()` 返回 `Err`（互斥量 API 失败，少见）时才打印后继续启动（放行，极端情况可能双开）；`Ok(None)` 时即使找不到旧窗口也只 `eprintln!` 一句并退出。
+   - 说明：单实例判断在 `main.rs` 开头、创建任何窗口/热键/托盘之前做；第二实例不会进入设置加载与 `LexiCodeApp::new`。
 
 2. **第三方软件占用：先提示关闭，再重试/换键**
    - `register` 失败（`Error::FailedToRegister` 或 `AlreadyRegistered`，注意 `global-hotkey` 的 `AlreadyRegistered` 只代表本进程内已注册，`FailedToRegister` 通常是系统拒绝/被占用）时：
@@ -204,7 +204,7 @@
 > - 开机自启用原生 HKCU Run（`src/autostart.rs`）：写 `"<exe>" --minimized`；设置页「启动」行复选框（`Settings.start_with_windows`，默认 `false`）；`--minimized` 仅在托盘创建成功时让窗口初始隐藏（首帧 `logic()` 调 `hide_to_tray`）。
 > - 图标：`assets/make_icon.py` + `build.rs` 嵌 EXE 图标与 VERSIONINFO + `main.rs` 窗口图标；桌面快捷方式 `LexiCode.lnk` 已创建并指向 `target\release\lexicode.exe`，快捷方式图标已改指向 `%LOCALAPPDATA%\LexiCode\lexicode.ico`（lead 00:03）。
 > - UIA 取词：未实现（仍为模拟 Ctrl+C + 读剪贴板；A-续1/2 的原剪贴板还原与来源提示已落地）。
-> - 单实例/冲突提示卡/重试/换键仍归 C-续4（见 §2.4）；托盘/自启/图标真机记录见 `AGENTS.md` 23:50–23:57。
+> - 单实例已完成（2026-12-20 00:15–00:16，lead；见 §2.4）；冲突提示卡/重试/换键与白名单仍归 C-续4 剩余；托盘/自启/图标真机记录见 `AGENTS.md` 23:50–23:57 与 00:17–00:18。
 
 设计稿原文：
 
@@ -214,7 +214,7 @@
 
 ## 3. 任务拆分（同步登记进 `docs/分工详情单.md` §13）
 
-Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，见 §4.8。详见 `docs/分工详情单.md` §13/§13.1：`C-续1` … `C-续9`（Codex/lead），`B-续4` … `B-续6`（dsh）。截至 2026-12-19 23:57：已完成 C-续2（置顶/固定大小）、C-续3（热键可配置）、C-续9（托盘/关闭到托盘/开机自启 + 图标，lead）、D-续4（TXT 导入导出，lead）；待做顺序：C-续4（单实例 + 冲突提示/重试/换键）→ C-续1（UI/theme）→ C-续5（档位/usage/max_tokens）→ D-续2（解释语言）→ C-续6（查询缓存）→ D-续1（数据目录）→ C-续7（音频）→ D-续3（界面 i18n）→ C-续8（发布）；v0.1 老池剩余 UIA 取词。
+Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，见 §4.8。详见 `docs/分工详情单.md` §13/§13.1：`C-续1` … `C-续9`（Codex/lead），`B-续4` … `B-续6`（dsh）。截至 2026-12-20 00:16：已完成 C-续2（置顶/固定大小）、C-续3（热键可配置）、C-续9（托盘/关闭到托盘/开机自启 + 图标，lead）、D-续4（TXT 导入导出，lead）、**C-续4 单实例部分（lead 00:15–00:16）**；待做顺序：C-续4 剩余（启动注册失败提示卡 + 「重试注册」/换键、可选冲突白名单）→ C-续1（UI/theme）→ C-续5（档位/usage/max_tokens）→ D-续2（解释语言）→ C-续6（查询缓存）→ D-续1（数据目录）→ C-续7（音频）→ D-续3（界面 i18n）→ C-续8（发布）；v0.1 老池剩余 UIA 取词。
 
 优先级顺序建议：
 
@@ -240,7 +240,7 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 - 「固定窗口」已按「置顶 + 固定大小」两种都做；若用户只想要其中一种，可在设置页各自关闭。
 - Edge TTS 是非官方免费接口，可能因微软策略变化失效；已设计为可选引擎 + 自动回退 SAPI，可随时改回纯本机方案。
 - 结束白名单进程不可逆（可能丢失对方未保存数据）：默认空、每次确认、不杀系统进程；若用户不放心，可只保留「提示 + 重试/换键」。
-- 优先级已按「热键三件套 + 固定窗口」执行：C-续2、C-续3 已交付，C-续4 尚未开始，建议接着做；UI 美化与省 token 按 §3 顺序；全部完成后跑一次真机验收并同步文档。
+- 优先级已按「热键三件套 + 固定窗口」执行：C-续2、C-续3 已交付；**C-续4 单实例部分已于 2026-12-20 00:16 完成（真机通过）**，剩余提示卡/重试/换键与白名单待做，建议接着做；UI 美化与省 token 按 §3 顺序；全部完成后跑一次真机验收并同步文档。
 
 ## 6. 追加需求（2026-12-19 22:59）：可修改数据目录 + 基础语言 + GitHub 仓库
 
@@ -286,7 +286,7 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 2. **数据目录**：默认 `%APPDATA%\LexiCode` 够用，可改到 D 盘/同步盘便于备份；迁移一律「复制不删」+ 提供「打开数据目录」「打开设置文件」按钮；`settings.json` 保持固定位置并写进文档；`LEXICODE_DATA_DIR` 支持绿色版/多开。
 3. **语言**：先做解释语言（立刻有用，改动小），再做界面英文 i18n；prompt 里语言与档位正交，缓存 key 要含语言。
 4. **截图进仓库**：README 有截图小节但 `target/` 不入库；把 3–5 张代表性截图放 `docs/images/` 并在 README 引用。
-5. **发布后体验**：托盘常驻（关窗最小化到托盘，配合热键取词）、开机自启、安装包（NSIS/MSI）；热键冲突处理（单实例、重试/换键提示卡）仍待 C-续4，后续可加托盘菜单换键。
+5. **发布后体验**：托盘常驻（关窗最小化到托盘，配合热键取词）、开机自启、安装包（NSIS/MSI）；单实例已于 2026-12-20 00:16 完成（重复启动激活旧窗口）；热键冲突处理的提示卡/重试/换键仍待 C-续4，后续可加托盘菜单换键。
 6. **数据安全**：数据目录放同步盘时提醒 `settings.json` 里的 Key 是明文（DPAPI 加密可作 P3）；加「打开设置文件」便于手动编辑备份。
 7. **工程**：每个 C-续/ D-续任务完成后 dsh 立即同步文档/测试，避免文档再次落后源码；CI 已配 fmt/clippy/test/release。
 
@@ -294,7 +294,7 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 
 用户原话（`m01208`）：「我怎么启动，要有快捷方式，exe桌面文件，导入出新增txt，接着codex继续」。
 
-- **启动 / 桌面快捷方式**：lead 已处理（记录见 `docs/分工详情单.md` §11）。桌面快捷方式 `LexiCode.lnk` 指向构建产物 `target\release\lexicode.exe`（工作目录为仓库根），已实际启动验证：窗口标题 `LexiCode`，正常关闭；**00:03 lead 补充**：快捷方式图标已改指向稳定路径 `%LOCALAPPDATA%\LexiCode\lexicode.ico`（`lexicode.ico` 69,883 B），exe 重建后图标不再随路径变化。exe 大小随构建变化（23:50:05 为 11,804,160 B、23:57:45 重新生成，之后未再重建），快捷方式自动指向新版，无需重建。
+- **启动 / 桌面快捷方式**：lead 已处理（记录见 `docs/分工详情单.md` §11）。桌面快捷方式 `LexiCode.lnk` 指向构建产物 `target\release\lexicode.exe`（工作目录为仓库根），已实际启动验证：窗口标题 `LexiCode`，正常关闭；**00:03 lead 补充**：快捷方式图标已改指向稳定路径 `%LOCALAPPDATA%\LexiCode\lexicode.ico`（`lexicode.ico` 69,883 B），exe 重建后图标不再随路径变化。exe 大小随构建变化（当前为 **11,807,744 B**、mtime 2026-12-20 00:16:36，含 C-续4 单实例），快捷方式自动指向新版，无需重建。
 - **本任务（D-续4，✅ 已完成 2026-12-19 23:48）**：生词本页在现有 CSV / Anki 之外新增 **TXT 导入 / 导出**。用户桌面已有一份 `wordbook.txt`（82 行，`词条<TAB><TAB>中文释义`，创建于 2026-12-16，应是用户旧词典工具导出的生词表，见 §7.2），导入必须直接能读它（实测已导入 82 条且导出再导入无损，见 §7.4）。
 
 ### 7.1 目标与范围
@@ -330,10 +330,10 @@ Codex（实现）与 dsh（测试/文档）交替进行；一次只派 1 项，�
 ### 7.4 验收
 
 - 单元测试（`wordbook.rs` 内，✅ 已落地 5 个 TXT 单测，wordbook 合计 14 个）：块格式导出→导入解释 `==` 相等、解释含空行/标题/`===` 样行转义、TSV 双 tab（复用用户 `wordbook.txt` 样例）、`# ` 注释跳过但 `#define` 保留、纯词表、重复导入覆盖与 CRLF。
-- 集成 / 真机（✅ 2026-12-19 23:48–00:03）：生词本页出现「导入 TXT」「导出 TXT」；真实桌面 `wordbook.txt`（82 行）经 `Wordbook::import_txt` 实测导入 82 条（`remove` 解释含「移除  动词: 删除; …」），`export_txt` 再 `import_txt` 后 `term+explanation` 一致（无损）；`tests/txt_integration.rs` 6 例（TSV / 块格式 / 纯词表 / 覆盖 / 转义 / 缺失文件）；`cargo test` 91 passed（51 单元 + 40 集成）、`fmt --check`、`clippy -D warnings`、`cargo build --release` 全绿（lead/Codex 报告；本 agent 未运行 cargo）；README / CHANGELOG / ARCHITECTURE 由 readme-docs / arch-docs 同步（B-续4，已完成）。注意：`tests/tmp_txt_real.rs` 是上述真机验证的临时测试文件，00:01 仍在 `tests/` 且未 `#[ignore]`，00:09 复核已不在 `tests/`（见 `docs/ARCHITECTURE.md` 9.1）。
+- 集成 / 真机（✅ 2026-12-19 23:48–00:03）：生词本页出现「导入 TXT」「导出 TXT」；真实桌面 `wordbook.txt`（82 行）经 `Wordbook::import_txt` 实测导入 82 条（`remove` 解释含「移除  动词: 删除; …」），`export_txt` 再 `import_txt` 后 `term+explanation` 一致（无损）；`tests/txt_integration.rs` 6 例（TSV / 块格式 / 纯词表 / 覆盖 / 转义 / 缺失文件）；`cargo test` 92 passed（52 单元 + 40 集成；新增 `single_instance` 1 个）、`fmt --check`、`clippy -D warnings`、`cargo build --release` 全绿（lead/Codex 报告；本 agent 未运行 cargo）；README / CHANGELOG / ARCHITECTURE 由 readme-docs / arch-docs 同步（B-续4，已完成）。注意：`tests/tmp_txt_real.rs` 是上述真机验证的临时测试文件，00:01 仍在 `tests/` 且未 `#[ignore]`，00:09 复核已不在 `tests/`（见 `docs/ARCHITECTURE.md` 9.1）。
 - dsh 侧：Codex 在 §11 写清 API 名与格式后，dsh 在 `tests/` 补集成测试（B-续5）；`tests/txt_integration.rs`（6 例）已由 lead/Codex 落地，临时文件 `tests/tmp_txt_real.rs` 00:09 复核已不在 `tests/`。
 
 ### 7.5 任务登记
 
-- 任务 **D-续4（TXT 导入导出，Codex，P0 用户点名；✅ 已完成 2026-12-19 23:48，lead/Codex 实现）**：写 `src/wordbook.rs`（`import_txt` / `export_txt`）、`src/app.rs`（`WordbookAction` 两个变体、按钮、对话框、状态文案、CSV 过滤器修正）；`src/lib.rs` 无需改（`Wordbook` 已导出）。原计划**优先于 C-续4**（用户说「接着 codex 继续」，先交付马上要用的导入功能；C-续4 紧随其后）；**D-续4 已完成，C-续4 尚未开始**。`docs/分工详情单.md` §13.1 已登记 D-续4；dsh 只追 §11 行，不改 §13 表。
+- 任务 **D-续4（TXT 导入导出，Codex，P0 用户点名；✅ 已完成 2026-12-19 23:48，lead/Codex 实现）**：写 `src/wordbook.rs`（`import_txt` / `export_txt`）、`src/app.rs`（`WordbookAction` 两个变体、按钮、对话框、状态文案、CSV 过滤器修正）；`src/lib.rs` 无需改（`Wordbook` 已导出）。原计划**优先于 C-续4**（用户说「接着 codex 继续」，先交付马上要用的导入功能；C-续4 紧随其后）；**D-续4 已完成；C-续4 单实例部分已于 2026-12-20 00:16 完成（lead），提示卡/重试/换键与白名单待做**。`docs/分工详情单.md` §13.1 已登记 D-续4；dsh 只追 §11 行，不改 §13 表。
 - 用户桌面 `wordbook.txt` 共 82 行（每行恰好 2 个 tab：`词条\t\t释义`；无空行、无表头），2026-12-16 创建，按 §7.2 规则 2 应导入 82 条。**00:03 lead 确认已实测导入 82 条且 `export_txt` 再导入无损**；该验证用的临时测试 `tests/tmp_txt_real.rs` 00:01 仍在，00:09 复核已不在 `tests/`。

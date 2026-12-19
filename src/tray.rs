@@ -15,6 +15,13 @@ static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// 托盘菜单选了「退出」：请求真正退出程序。
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+/// 托盘窗口类名（单实例激活已有实例时用它找托盘窗口）。
+#[cfg(windows)]
+pub const TRAY_WINDOW_CLASS: &str = "LexiCodeTray";
+/// 请求已有实例显示主窗口的私有消息（`WM_APP + 2`）。
+/// 第二个 LexiCode 实例启动时把它 Post 到第一个实例的托盘窗口，复用托盘的显示流程。
+pub const SHOW_REQUEST_MESSAGE: u32 = 0x8000 + 2;
+
 /// 取走「显示窗口」请求（取到后自动清零）。
 pub fn take_show_request() -> bool {
     SHOW_REQUESTED.swap(false, Ordering::SeqCst)
@@ -232,6 +239,11 @@ mod imp {
         lparam: LPARAM,
     ) -> LRESULT {
         match msg {
+            // 第二个实例请求显示主窗口（见 single_instance.rs）。
+            msg if msg == super::SHOW_REQUEST_MESSAGE => {
+                request_show();
+                LRESULT(0)
+            }
             WM_TRAY => {
                 let event = (lparam.0 as u32) & 0xFFFF;
                 match event {
