@@ -189,7 +189,7 @@ fn settings_serialize_thinking_and_default_to_false() {
         object.get("auto_save"),
         Some(&serde_json::Value::Bool(false))
     );
-    assert_eq!(object.get("max_tokens"), Some(&serde_json::json!(1200)));
+    assert_eq!(object.get("max_tokens"), Some(&serde_json::json!(800)));
     assert_eq!(
         object.get("base_url"),
         Some(&serde_json::json!(DEFAULT_BASE_URL))
@@ -233,7 +233,7 @@ fn legacy_settings_without_thinking_field_deserialize_with_thinking_off() {
         .expect("minimal settings should deserialize");
     assert_eq!(minimal.base_url, DEFAULT_BASE_URL);
     assert_eq!(minimal.model, DEFAULT_MODEL);
-    assert_eq!(minimal.max_tokens, 1200);
+    assert_eq!(minimal.max_tokens, 800);
     assert!(!minimal.thinking);
     assert_eq!(minimal.api_key, "sk-minimal");
 }

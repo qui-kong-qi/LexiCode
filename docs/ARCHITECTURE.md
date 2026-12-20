@@ -1,294 +1,244 @@
-# LexiCode 架构说明
+# LexiCode 架构说明（v0.2）
 
-> 状态说明：本稿 2026-12-19 21:12 初稿，先后同步 B3/B4/B7、`docs/uia-research.md`、thinking、21:19–21:20 修复、B-续3 回归测试、窗口恢复/取词线程改动（21:33–21:49）、A-续1/2/4/5/6/7、C-续2/3、D-续4、托盘/关闭到托盘/开机自启/图标等。**最近一轮为 2026-12-20 00:16 按 00:16 源码（`src/**` 以 00:16 版本为准；`src/single_instance.rs` 为 00:15–00:16 新增；`tests/**` 以 00:01–00:16 版本为准）同步单实例修复与 92 passed 状态**，并依据 `AGENTS.md`（00:18 更新）、`docs/roadmap-v0.2.md` 与 lead 在 00:16–00:18 的同步记录核对。**A1/A2/A3/A4 均已通过**（A3 真机冒烟通过：设置页「思考模式」可见、保存并测试连接成功、朗读不闪控制台且退出无残留、生词本持久化、CSV/Anki/TXT 往返、最小化 + 热键恢复取词等，记录见 `AGENTS.md` 变更记录与 `docs/分工详情单.md` §11；本文作者未运行 `cargo` 或真机）。**最新实测（2026-12-20 00:16，lead 00:18 同步）**：`cargo test --locked` **92 passed（52 单元 + 40 集成）**，`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release` 通过；**release exe 11,807,744 B、mtime 2026-12-20 00:16:36**（当前产物；本文作者只读核对了字节数与 mtime）。按 00:16 源码/测试清点：单元 app 4 / autostart 2 / capture 6 / hotkey 9 / llm 7 / settings 3 / single_instance 1 / term 6 / wordbook 14（合计 52）；集成 `regression_integration.rs` 6 / `settings_integration.rs` 6 / `term_integration.rs` 10 / `txt_integration.rs` 6 / `wordbook_integration.rs` 12（合计 40）。**单实例修复（lead，2026-12-20 00:15–00:16）**：新增 `src/single_instance.rs`（命名互斥量 `Local\LexiCode.SingleInstance`；第二实例不建窗口/不注册热键，请已有实例恢复主窗口后 exit 0）；`src/tray.rs` 新增 `TRAY_WINDOW_CLASS` 与 `SHOW_REQUEST_MESSAGE`（`WM_APP+2`）及 `tray_wnd_proc` 分支；`src/lib.rs` 导出 11 个模块；`Cargo.toml` 的 `windows` features 增加 `Win32_Security`。真机（00:17–00:18，lead）：首实例可见前台；重复启动第二进程 exit 0、进程数 1；关闭到托盘/最小化/`--minimized` 场景下重复启动均恢复旧窗口并置前。`tests/tmp_txt_real.rs` 临时文件 00:01 仍在、00:09 已不在 `tests/`（不计入正式测试，见 9.1）。B3 CI（`.github/workflows/ci.yml`）与 B4 Release（`.github/workflows/release.yml`）已落地，**均未在 GitHub runner 实跑，尚无 GitHub Release 发布包**。本文依据当前 `src/**`、`tests/**`、`.github/workflows/**`、`AGENTS.md`、`docs/roadmap-v0.2.md` 与 lead 同步撰写；运行时行为最终以真机/联调为准。本文作者只读源码、测试与工作流文件，并用只读命令核对文件时间戳/大小、`#[test]` 数量与 `.gitignore`，未修改 `src/**`、未运行 `cargo`/`git`。
+> 文档性质：当前仓库的架构与实现说明（面向维护者）。
 >
-> 范围：0.1 版本，并把 v0.2 中已提前落地的增量（置顶/固定大小、热键可配置、单实例激活旧窗口、TXT 导入导出、托盘/关闭到托盘/开机自启、窗口与托盘图标、桌面快捷方式相关说明）一并记录；其余未实现项在「后续扩展点」明确标注「未实现」。
+> 适用版本：`Cargo.toml` 版本 `0.2.0`（`build.rs` 的 VERSIONINFO 已改为读取 `CARGO_PKG_VERSION`，FileVersion/ProductVersion 核对为 `0.2.0`；`v0.2.0` tag 与 GitHub Release 由 lead 执行，提交/推送状态以 lead 的 Git 记录为准）。
+>
+> 代码基线：2026-12-20 12:03 的 `src/**`、`tests/**`、`Cargo.toml`、`build.rs`、`assets/**`。
+>
+> 验证摘要（2026-12-20）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release` 全绿（lead 11:59 实测、12:14 复核）；测试 **157 passed = 117 单元（Windows）+ 40 集成**；release exe 12,114,944 B、mtime 2026-12-20 12:13:20、SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`（lead 12:13:20 重建）。真机 E2E 已全部通过（lead 12:14 报告，见 §9.2）；CI / Release runner 未跑，tag/Release 未发布；本文档由 arch-docs 于 12:04–12:10 同步、12:16 按 lead 12:14 复核更新。
+>
+> 适用范围：本文件只描述当前实现，不写路线图（见 `docs/roadmap-v0.2.md`）或提示词细节（见 `docs/PROMPT.md`）。图中/文中提到的行号均为当前源码行号，源码再改后需同步。
+>
+> 关联文档：`README.md`（用户视角）、`CHANGELOG.md`（版本变更）、`docs/PROMPT.md`（提示词与输出结构）、`docs/roadmap-v0.2.md`（v0.2 路线图与任务状态）、`docs/uia-research.md`（UIA 取词调研与 0.2 落地状态）、`docs/issues-from-dsh.md`（审阅项状态）。
 
-## 1. 项目形态与模块关系
+---
 
-- 技术栈：Rust 2021 + `eframe`/`egui`（0.38，桌面 GUI）+ `reqwest`（blocking，OpenAI 兼容 HTTP 接口）+ `rusqlite`（SQLite）+ `global-hotkey`（全局热键）+ `arboard` + `windows` 0.101（features 含 `Win32_Security`（单实例 `CreateMutexW`）、`Win32_UI_WindowsAndMessaging`、`Win32_System_Threading` 等）+ `rfd` / `csv` / `chrono` / `serde` / `anyhow`；构建脚本 `build.rs` 用 Windows SDK `rc.exe` 嵌入 EXE 图标与版本信息。
-- 目标平台：Windows（`capture.rs`、`tts.rs`、`tray.rs`、`autostart.rs` 的 Windows 实现是主路径；非 Windows 有降级/报错分支）。
-- 模块组织：
-  - `src/lib.rs`：库入口，导出 `app`、`autostart`、`capture`、`hotkey`、`llm`、`settings`、`single_instance`、`term`、`tray`、`tts`、`wordbook` 十一个模块，供二进制与集成测试共用（`tests/*.rs` 已落地）。
-  - `src/main.rs`：二进制入口，先做单实例检查（已有实例则激活旧窗口后直接退出，不建窗口/不注册热键/不建托盘），再读设置、解析并注册全局热键、配置窗口/图标/初始可见性，最后启动 eframe；业务代码全部在库模块内。
-  - 其余 11 个模块均为库模块，无循环依赖（`app` 是编排层；`llm`、`tts` 只依赖 `settings` / `term` 等底层模块；`hotkey` 只做解析/格式化/错误文案；`tray` 只做托盘窗口；`autostart` 只做注册表 Run 项；`single_instance` 只做命名互斥量单实例锁与激活旧窗口，依赖 `tray` 的窗口类名/私有消息常量）。
+## 1. 概览与模块职责
 
-```mermaid
-flowchart LR
-    MAIN[main.rs] -->|先取单实例锁 / 激活旧窗口| SI[single_instance.rs]
-    MAIN -->|读设置 / 注册热键 / run_native| APP[app.rs]
-    MAIN --> HOT[hotkey.rs]
-    MAIN --> AUTO[autostart.rs]
-    MAIN --> LIB[lib.rs]
-    LIB --> APP
-    LIB --> SI
-    LIB --> CAP[capture.rs]
-    LIB --> LLM[llm.rs]
-    LIB --> WB[wordbook.rs]
-    LIB --> TTS[tts.rs]
-    LIB --> SET[settings.rs]
-    LIB --> TERM[term.rs]
-    LIB --> HOT
-    LIB --> TRAY[tray.rs]
-    SI -->|TRAY_WINDOW_CLASS / SHOW_REQUEST_MESSAGE| TRAY
-    LIB --> AUTO
-    APP --> CAP
-    APP --> LLM
-    APP --> WB
-    APP --> TTS
-    APP --> SET
-    APP --> TERM
-    APP --> HOT
-    APP --> TRAY
-    APP --> AUTO
-    LLM --> SET
-    LLM --> TERM
-    TTS --> TERM
-    CAP --> ARB[arboard / windows SendInput]
-    WB --> SQL[(SQLite wordbook.db)]
-    TRAY --> WIN[(Win32 Shell_NotifyIconW)]
-    AUTO --> REG[(HKCU Run 注册表项)]
-```
+LexiCode 是 Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui 0.38），面向“读代码时随手查词”：选中一个单词/标识符（或输入一段要翻译的文本）后，调用任意 OpenAI 兼容的 `/chat/completions` 接口（默认 DeepSeek `deepseek-flash`）生成 Markdown 解释；解释可加入 SQLite 生词本、朗读、导出 CSV / Anki / TXT；支持全局热键取词、系统托盘、开机自启、单实例、查询缓存、TTS 音频缓存、主题与中英文界面。
 
-## 2. 模块职责
+v0.2 相对 v0.1 的关键增量：三种提示词（简洁词条 / 详解词条 / 整句翻译）、回答档位与 token 用量统计、查询缓存、TTS 音频缓存、解释语言、数据目录可配置与迁移、界面 i18n、深/浅/跟随系统主题、可配置全局热键与冲突白名单、单实例、UIA 优先取词、窗口置顶/固定大小、托盘/自启/图标/TXT 导入导出。
 
-| 文件 | 职责 | 关键接口 / 入口 | 备注 |
-| --- | --- | --- | --- |
-| `src/main.rs` | 二进制入口（现 116 行）：**开头先取单实例锁**（`single_instance::acquire()`）：`Ok(Some(guard))` 时 guard 以 `_guard` 活到 `main` 结束；`Ok(None)` 时调用 `activate_existing()` 请已有实例显示主窗口后直接 `return Ok(())`（不建窗口、不注册热键、不建托盘）；`Err(e)` 只 `eprintln!` 后继续启动（放行，避免完全起不来）。随后 `Settings::load()`；识别 `--minimized`；解析热键并创建/注册 `GlobalHotKeyManager`；配置窗口（560×720，最小 460×560，居中，标题 `LexiCode`，窗口/任务栏图标，初始置顶/固定大小/可见性）；启动 eframe 事件循环；把热键管理器交给 `app` 持有。 | `main()`；`single_instance::{acquire, activate_existing, InstanceGuard}`；`autostart::MINIMIZED_ARG`；`hotkey::normalize_hotkey`、`HotkeyStartup`；`GlobalHotKeyManager::new()` / `register`；`ViewportBuilder::with_icon/with_resizable/with_maximize_button/with_window_level/with_visible`；`eframe::run_native` 中创建 `app::LexiCodeApp::new(cc, hotkey, start_hidden)`。 | 首行 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`：release 隐藏控制台，debug 保留。**热键管理器初始化/注册失败都不退出**：初始化失败 `eprintln!` 后 `manager = None`（`main.rs:48-54`）；注册失败把 `hotkey::describe_register_error` 的文案放进 `HotkeyStartup.error`（`main.rs:56-72`）；窗口照常打开，由 `app` 在状态栏提示。`start_hidden` 为 `args().skip(1).any(|a| a == "--minimized")`（`main.rs:36-38`），配合 `with_visible(!start_hidden)`（`main.rs:100`）。窗口图标来自 `assets/icon-64.rgba`（`include_bytes!`，64×64，`main.rs:87-91`）。**单实例失败分支**：`acquire()` 返回 `Err`（如 `CreateMutexW` 失败）时只打印并继续启动，理论上可能双开（见 9.2 第 1 条）；`Ok(None)` 时即使 `activate_existing()` 返回 `false` 也退出（避免出现两个实例）。 |
-| `src/lib.rs` | 库入口：`pub mod` 导出 11 个业务模块，使 `tests/*.rs` 可直接使用库接口而不启动 GUI。 | `pub mod app; autostart; capture; hotkey; llm; settings; single_instance; term; tray; tts; wordbook;` | A2 拆出；后续加入 `hotkey`（C-续3）、`tray` / `autostart`（23:57 批次）、`single_instance`（C-续4 单实例，2026-12-20 00:15–00:16）。 |
-| `src/app.rs` | egui 前端与总控（现 1578 行）：查词 / 生词本 / 设置三页签；应用状态机与 `pending` / `testing` / `allow_close` / `start_hidden` 等标志；后台线程与 `mpsc` channel；**全局热键监听线程（无条件启动）**、热键运行期切换与失败回滚；系统托盘、关闭到托盘、隐藏启动、`EmptyWorkingSet` 降内存；置顶/固定大小的运行期应用与 Win32 兜底；简易 Markdown 渲染；生词本列表、CSV/Anki/TXT 导入导出 UI；设置页（模型、窗口、启动、思考模式、热键、路径）与连接测试；TTS 朗读/停止；丢弃过期查询结果。 | `LexiCodeApp { pub fn new(cc, hotkey: HotkeyStartup, start_hidden: bool) }`、`impl eframe::App { fn logic(&mut self, ctx, frame); fn ui(&mut self, ui, frame) }`；`WorkerMsg`（`Captured`/`Explained`/`Pinged`）、`HotkeyStartup`、`start_lookup(ctx, raw, force)`、`save_current`、`poll_worker`、`save_settings`、`switch_hotkey`、`apply_hotkey`、`try_switch_hotkey`、`show_window`、`hide_to_tray`、`apply_window_prefs`、`toggle_pinned`、`status_bar`、`test_connection`、`restore_window_now`、`clean_captured`、`render_markdown`、`preview`、`inline_segments`、`configure_style`。 | 唯一持有 `Wordbook`、`Speaker`、`Settings`、`Tray`、`GlobalHotKeyManager` 的模块；后台线程不直接访问 UI 或数据库。**`logic()`（`app.rs:1200-1227`）负责 `poll_worker`、托盘请求、关闭拦截与首次隐藏——窗口隐藏到托盘时 eframe 不跑 `ui()` 只跑 `logic()`**；`ui()`（`app.rs:1229-1240`）只绘制并应用窗口偏好。热键监听线程（`app.rs:180-204`）在收到 `Pressed` 后直接同步取词 → `ViewportCommand::Visible(true)` → `restore_window_now()` → 发 `Captured`（顺序原因见 3.2）。`Explained` 按当前 `input` 过滤过期结果；`auto_save` 失败保留结果并 `continue`。 |
-| `src/llm.rs` | OpenAI 兼容 `/chat/completions` 客户端（现 281 行）：构造系统/用户 prompt，非流式请求，解释词条与连接测试；按端点决定是否启用 DeepSeek `thinking` 字段；对 `length` 截断追加可见警告。 | `pub fn explain(settings, raw_term) -> anyhow::Result<String>`；`pub fn ping(settings) -> anyhow::Result<()>`；内部 `SYSTEM_PROMPT`、`build_user_prompt`、`validate`、`sends_thinking_flag`、`build_payload`、`request`、`post`、`extract_error_message`、`truncate`。 | 单次请求新建 `reqwest::blocking::Client`，总超时 120 秒、连接超时 15 秒；`build_payload`（`llm.rs:106-123`）基础字段为 `model`、`messages`、`temperature`、`max_tokens`、`stream: false`，仅当 `base_url` 指向 DeepSeek 官方接口（`sends_thinking_flag`，`llm.rs:101-104`）时额外附加 `thinking: {"type": "enabled" 或 "disabled"}`（默认 `disabled`）；官方端点返回 400/422 且响应体小写含 `thinking` 时去掉该字段重试一次（`request`，`llm.rs:125-158`，重试在 `llm.rs:135-148`）。`ping` 与 `explain` 共用 `request`。`explain` 在 `content` 为空时按 `finish_reason` 报错（`llm.rs:63-68`）；`content` 非空且 `finish_reason == "length"` 时在末尾追加「⚠️ 输出达到 max_tokens 上限，可能被截断…」警告（`llm.rs:70-76`）。详见 `docs/PROMPT.md`。 |
-| `src/wordbook.rs` | SQLite 生词本（现 662 行）：建表、增删改查、CSV / Anki / TXT 文本导入导出。 | `pub struct Wordbook`：`open`、`open_in_memory`、`upsert`、`find`、`list`、`delete`、`delete_by_term`、`count`、`export_csv`、`import_csv`、`import_anki`、`import_anki_str`、`export_anki`、`export_txt`、`import_txt`、`import_txt_str`；`pub struct WordEntry { id, term, explanation, created_at, updated_at }`。 | `rusqlite`（bundled SQLite）；`Connection` 私有，随 `LexiCodeApp` 由 UI 线程独占使用；时间戳为本地时间 `%Y-%m-%d %H:%M:%S`。`import_csv` 只认第一行表头、识别本程序导出的 4 列行只取解释列；`import_anki` 只跳过已知 Anki 元信息前缀；`import_txt` 自动识别块格式 / TSV 行格式 / 纯词表（见 5.5）；模块内 14 个单元测试。 |
-| `src/capture.rs` | 从当前前台应用取选中文本：等修饰键松开后模拟 `Ctrl+C` 写入剪贴板，读取文本并区分来源；取到选区后还原用户原剪贴板（纯文本）（现 303 行）。 | `pub enum CaptureSource { Selection, Clipboard }`；`pub struct Captured { pub text: String, pub source: CaptureSource }`；`pub fn read_clipboard_text() -> Result<String, String>`；`pub fn copy_selection(timeout: Duration) -> Result<Captured, String>`；内部 `decide(previous, changed, text) -> CaptureOutcome`、`restore_clipboard`、`wait_modifiers_released`（`capture.rs:66-87` 附近，现 `155-171`）、`clipboard_sequence`、`send_ctrl_c`。 | Windows 下先 `wait_modifiers_released(800ms)`（`GetAsyncKeyState` 轮询 Ctrl/Alt/Shift/左右 Win 全松开，避免热键按下时的修饰键污染 Ctrl+C）再睡 30ms；取词前记下 `previous` 剪贴板文本与序列号；`SendInput` 模拟 Ctrl+C 后每 15ms 轮询序列号（最多 `timeout`）；随后读剪贴板（序列号变化最多等 400ms，未变化等 120ms，每 20ms 重试，取第一个非空文本）。`decide` 纯函数：`changed && text` → `Selection { text, restore }`；`!changed && text` → `Clipboard { text }`；无文本 → `Empty { restore }`。取到选区或剪贴板被改时把原文本写回（仅纯文本；图片/富文本还原不了）；无选区时沿用旧剪贴板、不写回。非 Windows 下 `send_ctrl_c` 返回错误，`wait_modifiers_released` 为空操作。6 个单元测试覆盖 `decide` 与 `Captured`。 |
-| `src/tts.rs` | Windows 朗读（现 132 行）：通过 PowerShell 5.1 调 `System.Speech.Synthesis.SpeechSynthesizer`，无原生语音 SDK 依赖。 | `#[derive(Clone)] pub struct Speaker { current: Arc<SpeechHandle> }`（`SpeechHandle { current: Mutex<Option<Child>> }`）；`new`、`speak(&self, text) -> Result<(), String>`、`stop(&self)`、`Default`、`Drop for SpeechHandle`。 | 文本经子进程 stdin 传入；非 CJK 文本优先尝试 `en-US` 语音；新朗读前 `kill` + `wait` 上一次子进程；`CREATE_NO_WINDOW`（`tts.rs:8-10,104-105`）避免闪控制台；最后一个 `Speaker` 被 drop（应用退出）时由 `SpeechHandle::drop` 杀并等待当前子进程（`tts.rs:16-37`）。**`stop()` 已接入 UI**：查词页与生词本页各有「停止朗读」按钮（A-续5，`app.rs` 的 `LookupAction::StopSpeak` / `WordbookAction::StopSpeak`），状态栏提示「已停止朗读」；朗读成功提示「正在朗读「…」」。 |
-| `src/settings.rs` | 配置模型与路径（现 230 行）：读写 `settings.json`；环境变量兜底且兜底 Key 不落盘；拼接 `/chat/completions` 地址；计算应用数据目录。 | `pub const APP_DIR_NAME`、`DEFAULT_BASE_URL`、`DEFAULT_MODEL`；`Settings` 字段 `api_key` / `base_url` / `model` / `max_tokens` / `temperature` / `auto_save` / `thinking` / `pinned` / `fixed_size` / `hotkey` / `start_with_windows`；`Settings::load()`、`save()`、`for_disk(env_key)`、`has_api_key()`、`endpoint()`；`env_api_key()`；`app_data_dir()`、`settings_path()`、`wordbook_path()`。 | 新字段全部 `#[serde(default)]`，旧 `settings.json` 缺字段走默认。`load()`（`settings.rs:51-80`）回填空白 `base_url`/`model`（`60-65`）、规范化热键（非法回退 `DEFAULT_HOTKEY`，`69-72`）、文件 Key 为空时用 `DEEPSEEK_API_KEY` 兜底（`74-78`）。`save()`（`82-90`）写盘的是 `for_disk(env_api_key())` 副本：等于当前环境变量值的 `api_key` 会被清空（A-续6，`96-105`），用户手填的 Key 照常写盘。`endpoint()` 在 `111-118`，`app_data_dir()` 在 `129-137`，`settings_path()`/`wordbook_path()` 在 `139-141`/`143-145`；3 个单元测试。 |
-| `src/term.rs` | 词条处理纯函数：清理复制带来的标点、保留泛型尖括号；按 camelCase / snake_case / 缩写边界拆分标识符；生成适合 TTS 的朗读形式；判断是否含 CJK。 | `pub fn normalize_term(&str) -> String`；`pub fn split_identifier(&str) -> Vec<String>`；`pub fn spoken_form(&str) -> String`；`pub fn has_cjk(&str) -> bool`。 | 无 I/O、无全局状态。`normalize_term`（`term.rs:8-17`）循环执行「`trim_outer_punctuation`（`23-51`，标点表**不含** `<` `>`）+ `strip_wrapping_angle_brackets`（`58-84`）」直到长度不再变化：`<Vec<T>>` → `Vec<T>`、`<div>` → `div`，而 `Vec<T>` / `Option<Vec<T>>` / `HashMap<String, Vec<u8>>` / `a < b` / `x >= y` / `<a> <b>` / `< unclosed` 保持原样（A-续4）；`()[]{}` 仍在普通标点表里（`foo()` → `foo`、`arr[]` → `arr`）；弯引号不处理（`normalize_term("“config_loader”")` 保持原样）。`split_identifier` 也是 `build_user_prompt` 与 UI「拆分」标签的来源。6 个单元测试（含 `keeps_generic_angle_brackets`）。 |
-| `src/hotkey.rs` | 全局热键的解析、规范化显示与注册错误中文文案（现 323 行）；纯函数，不直接碰 `GlobalHotKeyManager`。 | `pub const DEFAULT_HOTKEY = "Ctrl+Alt+D"`；`pub struct HotkeySpec { mods: Modifiers, code: Code }`（`new` / `to_hotkey` / `display` / `Display`）；`pub fn normalize_hotkey(&str) -> Result<HotkeySpec, String>`；`pub fn format_hotkey(mods, code) -> String`；`pub fn format_hotkey_of(&HotKey) -> String`；`pub fn describe_register_error(&global_hotkey::Error, label) -> String`。 | 规则：至少一个修饰键（`Ctrl`/`Control`、`Alt`/`Option`、`Shift`、`Win`/`Windows`/`Super`/`Meta`/`Cmd`/`Command`）+ 恰好一个主键；主键仅支持 A–Z、0–9、F1–F12（不支持 Space/Tab/Enter/Esc/方向键）；大小写、前后顺序、空白无所谓；重复修饰键/多主键/未知部分/空部分/缺主键都返回中文错误。`format_hotkey` 固定按 Ctrl → Alt → Shift → Win 排序。`describe_register_error` 把 `AlreadyRegistered`、`FailedToRegister`、`OsError` 等统一翻成「可能被其他程序占用」的提示（依据 `global-hotkey` 0.11 的 Windows 行为：1409 也会落到 `AlreadyRegistered`）。9 个单元测试。 |
-| `src/tray.rs` | Windows 系统托盘（现 280 行）：隐藏窗口类 `LexiCodeTray`、`Shell_NotifyIconW` 添加/移除图标、左键/双击恢复、右键菜单「打开 LexiCode / 退出」；非 Windows 为 `Err("系统托盘仅支持 Windows")`。 | `pub struct Tray`（Windows 下包装 `HWND`；非 Windows 空结构）；`pub const TRAY_WINDOW_CLASS: &str = "LexiCodeTray"`、`pub const SHOW_REQUEST_MESSAGE: u32 = 0x8002`（`WM_APP+2`）；`Tray::new(&egui::Context) -> Result<Self, String>`、`Drop`；`pub fn take_show_request() -> bool`、`take_quit_request() -> bool`、`trim_working_set()`。 | 托盘窗口在 UI 线程创建（`LexiCodeApp::new` 中 `tray::Tray::new(&cc.egui_ctx).ok()`），`APP_CTX` 存 `egui::Context` 供回调 `request_repaint()`；`SHOW_REQUESTED` / `QUIT_REQUESTED` 原子标志由 `logic()` 消费。图标用 EXE 资源 ID 1（`LoadIconW`，失败回退 `IDI_APPLICATION`）；tooltip 为「LexiCode · AI 编程词典（单击打开，右键退出）」。`tray_wnd_proc`（`tray.rs:235-266`）**首先**处理 `msg == SHOW_REQUEST_MESSAGE`（`WM_APP+2`，`243-246`）→ `request_show()`（与托盘单击同一显示流程：`SHOW_REQUESTED` 置位 + `APP_CTX.request_repaint()`，由 `logic()` 的 `take_show_request()` 消费 → `show_window`），供单实例激活旧窗口；`WM_TRAY`（`WM_APP+1`）处理 `WM_LBUTTONUP`/`WM_LBUTTONDBLCLK` → 请求显示，`WM_RBUTTONUP`/`WM_CONTEXTMENU` → 弹出菜单，`WM_COMMAND` 处理「打开 LexiCode」（`MENU_SHOW`）与「退出」（`MENU_QUIT`）。`Drop` 删除图标并销毁窗口。**任务栏重建消息 `WM_TASKBARCREATED` 尚未实现**（`AGENTS.md` 00:18 已注明）；Explorer 重启后托盘图标不自动恢复，见 9.2 第 2/15 条。`trim_working_set()` 调 `EmptyWorkingSet(GetCurrentProcess())`。 |
-| `src/single_instance.rs` | 单实例保护（Windows 生效；非 Windows 空实现；现 157 行）：同一登录会话只允许一个 LexiCode；第二个实例不建窗口、不注册热键、不建托盘，请已有实例恢复主窗口到前台后退出。 | `pub struct InstanceGuard`（Drop 调 `CloseHandle`；Windows 下 `unsafe impl Send`）；`pub fn acquire() -> Result<Option<InstanceGuard>, String>`；`pub fn activate_existing() -> bool`；内部 `acquire_named`、`activate_existing_native(retries, interval)`、`MUTEX_NAME`、`WINDOW_TITLE`。 | `acquire()`（`single_instance.rs:39-48`）在 Windows 调 `acquire_named("Local\LexiCode.SingleInstance")`（`65-84`）：`CreateMutexW` 后必须看 `GetLastError() == ERROR_ALREADY_EXISTS`；已存在则立即 `CloseHandle` 并返回 `Ok(None)`，否则返回 `Ok(Some(guard))`。`activate_existing()`（`53-62`）→ `activate_existing_native(50, 100ms)`（`87-136`，最多约 5 秒）：每轮先 `FindWindowW(TRAY_WINDOW_CLASS, null)` 并向其 `PostMessageW(SHOW_REQUEST_MESSAGE)`（成功即返回）；找不到托盘窗口/Post 失败则 `FindWindowW(null, "LexiCode")` 按 `IsIconic` 选 `SW_RESTORE`/`SW_SHOW` 再 `SetForegroundWindow`（成功即返回）；都不行返回 `false`（调用方仍退出）。非 Windows：`acquire()` 返回 `Ok(Some(InstanceGuard {}))`（不做限制）、`activate_existing()` 返回 `false`。1 个 Windows-only 单测 `same_mutex_is_exclusive_until_first_guard_drops`（`144-156`，用 `Local\LexiCode.Test.{pid}` 验证 first/second/drop 后 third）。 |
-| `src/autostart.rs` | 开机自启（现 189 行）：读写当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值，命令为 `"<exe>" --minimized`；非 Windows 下 `enable` 报错、`is_enabled` 为 `false`。 | `pub const MINIMIZED_ARG = "--minimized"`；`pub fn startup_command(exe: &Path) -> String`、`is_enabled() -> Result<bool, String>`、`enable() -> Result<(), String>`、`disable() -> Result<(), String>`、`sync(enabled: bool) -> Result<(), String>`；内部 `current_exe`（去掉 `\\?\` 前缀）、注册表读写辅助。 | 注册表值类型 `REG_SZ`，数据为 UTF-16（含结尾 NUL）；删除不存在的值视为成功（`ERROR_FILE_NOT_FOUND`）；错误文案为中文（打开/读取/写入/删除注册表失败）。`sync` 在「保存设置」成功后调用，按 `start_with_windows` 写入或删除 Run 项（失败只在状态栏追加「；但开机启动设置失败：…」，不阻止设置保存）。2 个单元测试（`startup_command` 的引号/`--minimized` 与常量稳定性）。 |
+### 1.1 模块职责表
 
-## 3. 一次查词完整数据流
-
-### 3.1 启动阶段（与缓存、托盘、隐藏启动相关）
-
-1. `main()` 先取单实例锁：`single_instance::acquire()` → `CreateMutexW("Local\LexiCode.SingleInstance")` 后检查 `GetLastError()`。
-   - `Ok(Some(guard))`：本进程是第一个实例，`guard` 以 `_guard` 形式活到 `main` 结束（互斥量在进程存活期间保持占用；退出时 `Drop` 调 `CloseHandle`）；继续后续启动。
-   - `Ok(None)`：已有实例在跑。调用 `activate_existing()`（`activate_existing_native(50, 100ms)`，最多约 5 秒）：优先 `FindWindowW(TRAY_WINDOW_CLASS, null)` 找到旧实例托盘窗口并 `PostMessageW(SHOW_REQUEST_MESSAGE)`（旧实例走托盘单击同一显示流程）；托盘窗口还没建好/不可用则 `FindWindowW(null, "LexiCode")` 恢复（`IsIconic` ? `SW_RESTORE` : `SW_SHOW`）并 `SetForegroundWindow`。随后 `return Ok(())`：**不读设置、不建窗口、不注册热键、不建托盘**。找不到旧窗口时只 `eprintln!` 一句，仍退出（避免双开）。
-   - `Err(e)`：互斥量 API 失败（少见），`eprintln!` 后继续启动（放行，避免完全起不来；此极端情况下可能双开，见 9.2 第 1 条）。
-2. `main()`：`Settings::load()` 读取配置（含 `hotkey`、`pinned`、`fixed_size`、`start_with_windows`）；检查命令行是否有 `--minimized`（`autostart::MINIMIZED_ARG`）。
-3. 解析热键：`hotkey::normalize_hotkey(&startup.hotkey).unwrap_or_default()`（配置里的非法/空热键已由 `Settings::load` 回退默认）；创建 `GlobalHotKeyManager`（失败记录 `None`，不退出）；尝试注册当前热键（失败把 `hotkey::describe_register_error` 文案放进 `HotkeyStartup.error`，不退出）；组装 `HotkeyStartup { manager, registered, label, error }`。
-4. `eframe::run_native` 以 `ViewportBuilder` 设置窗口 560×720、最小 460×560、居中、标题 `LexiCode`、图标、`with_resizable(!fixed_size)`、`with_maximize_button(!fixed_size)`、初始 `WindowLevel`（`pinned`）、`with_visible(!start_hidden)`。
-5. `LexiCodeApp::new(cc, hotkey, start_hidden)` 执行（`app.rs:146-239`）：
-   - `configure_style` 设置控件间距/按钮内边距/圆角；
-   - `Settings::load()`（再次）并打开 `Wordbook::open(&settings::wordbook_path())`；失败则回退 `Wordbook::open_in_memory()` 并把错误写入 `status`；
-   - 若此前 `status` 为空，把 `hotkey.error` 写入状态栏（数据库错误优先）；
-   - 建立 `mpsc::channel::<WorkerMsg>()`；
-   - `tray::Tray::new(&cc.egui_ctx).ok()`；若托盘创建失败则为 `None`（关闭窗口即退出），且 `start_hidden` 被强制置 `false`（否则热键再失败用户找不到窗口）；
-   - **无条件**启动全局热键监听线程（即使启动时注册失败，也为了以后在设置页改键成功后能收到事件）；
-   - 构造 `LexiCodeApp`（`draft = settings.clone()`、`applied_pinned`/`applied_fixed_size` 取启动值、`hotkey_manager / current_hotkey / hotkey_label / hotkey_error`、`tray`、`allow_close = false`、`start_hidden`）；随后 `ensure_entries()` 预加载生词本列表。
-6. 第一帧 `logic()`：若 `start_hidden` 为真（仅当托盘存在时保留），立即 `hide_to_tray(ctx)`（`Visible(false)` + `trim_working_set()`），把标志清 `false`。
-7. 注意：查词时的「缓存命中」并不读取内存中的 `entries`，而是每次在 `start_lookup` 里直接调用 `wordbook.find(&term)` 查询 SQLite。因为数据库持久化，**上一次程序运行保存过的词条，重启后第一次查询即可命中**。
-
-### 3.2 热键取词到展示（编号步骤）
-
-1. 用户在任意前台应用里选中文本，按下全局热键（默认 `Ctrl+Alt+D`，可在设置页修改）。
-2. 热键监听线程（`app.rs:180-204`）从 `global_hotkey::GlobalHotKeyEvent::receiver()` 阻塞接收事件；仅处理 `HotKeyState::Pressed`（释放等事件忽略）。
-3. 监听线程在收到 `Pressed` 后**直接**调用 `capture::copy_selection(Duration::from_millis(500))`：窗口最小化/隐藏到托盘时 Windows 不发 `WM_PAINT`，egui 的 `ui()`/`poll_worker` 不会运行，因此不能先通知 UI 再取词。`copy_selection`（`capture.rs:89-152`）内部：
-   - 先 `wait_modifiers_released(800ms)`（`capture.rs:155-171`）：`GetAsyncKeyState` 轮询 Ctrl/Alt/Shift/左右 Win 全部松开（热键按下瞬间用户还按着 Ctrl/Alt，否则 Ctrl+C 会变成 Ctrl+Alt+C），再等 30 ms；
-   - 记录 `previous = read_clipboard_text().ok()`（取词前剪贴板），再记 `sequence_before = clipboard_sequence()`，`send_ctrl_c()` 用 `SendInput` 发送 Ctrl 按下、C 按下、C 抬起、Ctrl 抬起（`capture.rs:186-219`）；
-   - 在 500 ms 内每 15 ms 轮询剪贴板序列号，变化即 `changed = true`；
-   - 之后用 `arboard` 循环读取剪贴板文本：序列号变化时最多再等 400 ms，未变化时等 120 ms，每 20 ms 重试一次，取第一个 `trim` 后非空的文本；
-   - `decide(previous, changed, text)` 决定结果（`capture.rs:67-83`）：
-     - `changed && text` → `Selection { text, restore: 原非空文本 }`：取词成功后用 `restore_clipboard` 把原纯文本写回（A-续1；图片/富文本还原不了）；
-     - `!changed && text` → `Clipboard { text }`：说明前台没有选区，沿用旧剪贴板（「先复制再按热键」的用法），不写回；
-     - 无文本 → `Empty { restore: 若 changed 且原文本非空 }`：需要时写回，返回错误「没有取到文本：请先在任意应用里选中一个词，再按热键」。
-   - 返回 `Result<Captured, String>`，`Captured.source` 标明 `Selection` 或 `Clipboard`。
-4. 监听线程先发送 `ctx_hot.send_viewport_cmd(egui::ViewportCommand::Visible(true))`（窗口隐藏到托盘时 eframe 还认为视口不可见，不先标回可见就不会恢复绘制），再调用 `restore_window_now()`（`app.rs:1305-1310`）→ `restore_window_native()`（`app.rs:1325-1348`：`FindWindowW(None, "LexiCode")` 找主窗口 → `IsIconic` 决定 `ShowWindow(SW_RESTORE)` 还是 `SW_SHOW` → `SetForegroundWindow`）。**先取词再恢复窗口**，否则 Ctrl+C 会发给 LexiCode 自己；这是唯一的窗口恢复调用点（非 Windows 下 `restore_window_now` 为空操作）。
-5. 监听线程发送 `WorkerMsg::Captured { outcome }` 到 channel，并调用 `ctx_hot.request_repaint()` 唤醒 egui 事件循环；发送失败（接收端已丢弃，应用退出中）则 `break`。
-6. UI 线程每帧在 `eframe::App::logic`（`app.rs:1200-1227`）开头调用 `poll_worker(&ctx)`（`app.rs:483-553`），用 `rx.try_recv()` 排空 channel；收到 `Captured`（`app.rs:486-510`）时窗口已由热键线程恢复，这里只处理取词结果：
-   - `Ok(captured)`：`clean_captured(&captured.text)`（`app.rs:1396-1406`：取第一行非空内容并 `trim`，再 `normalize_term`，超过 200 字符截断到 200）；
-     - 清理后为空：状态栏报错「没有取到可查询的词条」；
-     - 非空：`start_lookup(ctx, term, false)`；若 `captured.source == CaptureSource::Clipboard` 且状态栏以「正在请求模型解释」开头，改为「没有取到选区，已沿用剪贴板内容「{term}」（正在请求模型解释…）」（缓存命中时不覆盖缓存提示）；
-   - `Err(e)`：状态栏显示该错误（窗口同样已置前）。
-7. `start_lookup`（`app.rs:419-466`）再次 `normalize_term(&raw)` 并校验：空串报「请输入要查询的单词或标识符」；超过 200 字符报「词条太长，请只选中一个单词或标识符」。随后写入 `input`、切到查词页签（**注意：`input` 在 `pending` 检查之前写入，见 9.2 第 3 条**）。
-8. 当 `force == false` 时查询生词本缓存：`wordbook.find(&term)`（SQLite `term` 列为 `COLLATE NOCASE`，大小写不敏感）。
-   - 命中且 `explanation.trim()` 非空：直接展示缓存——`result = entry.explanation`、`result_term = entry.term`、`in_book = true`、`pending = false`，状态栏显示「已从生词本读取；点「重新解释」可让模型给出最新解释」，**不发起网络请求，流程结束**。
-   - 未命中，或命中但解释为空：继续下一步。
-9. 检查 `pending`：若已有查询在途，显示「上一个查询还没结束，请稍候…」并返回（注意该检查发生在缓存查询之后，缓存命中路径不会受 `pending` 阻挡）。
-10. 开始新查询：`pending = true`；清空 `result`；设置 `result_term = term`、`in_book = false`；状态栏显示「正在请求模型解释「{term}」…」。
-11. 克隆 `tx`、`ctx` 与当前 `settings`，启动查询线程：调用 `llm::explain(&settings, &term)`（内部再次规范化词条、校验密钥/模型、构造 prompt、按 `settings.thinking` 经 `build_payload` 决定是否附加 `thinking`、发起阻塞 HTTP 请求；若为 DeepSeek 官方端点且返回 400/422、响应体提到 `thinking`，则去掉该字段重试一次；若 `content` 非空但 `finish_reason == "length"`，在末尾追加截断警告，`llm.rs:70-76`）；得到结果后发送 `WorkerMsg::Explained { term, outcome }`，并 `ctx.request_repaint()`。
-12. UI 线程 `poll_worker` 收到 `Explained`（`app.rs:511-541`）：先 `pending = false`；**若 `term != normalize_term(&self.input)`，说明用户已换词条，直接 `continue` 丢弃过期结果**（不覆盖当前 `result`、不写库；`app.rs:515-517`；残余边界见 9.2 第 3 条）。通过校验后：
-    - `Ok(text)`：`result = text`、`result_term = term`、`in_book = false`；若 `settings.auto_save == true`，执行 `wordbook.upsert(&term, &result)`：成功则 `in_book = true`、`reload_entries()`，状态栏显示「已解释并自动加入生词本「{term}」」；失败则显示「自动加入生词本失败：{e}」、保留本次 `result`（`in_book = false`）并 `continue` 处理同一帧后续消息；`auto_save == false` 时仅显示「已解释「{term}」」；
-    - `Err(e)`：清空 `result`，状态栏显示该错误。
-13. 查词页 `ScrollArea` 中：有 `result` 时调用 `render_markdown(ui, &result)` 渲染；`pending` 时显示 spinner 与「模型思考中…」；`in_book` 控制「加入生词本」按钮是否可用，并显示「已在生词本」提示。
-
-### 3.3 时序图
-
-```mermaid
-sequenceDiagram
-    actor U as 用户
-    participant OS as 前台应用 / Windows
-    participant HT as 热键监听线程
-    participant UI as UI 线程（egui）
-    participant DB as SQLite（Wordbook）
-    participant QT as 查询线程
-    participant API as OpenAI 兼容接口
-
-    U->>OS: 选中文本并按热键（默认 Ctrl+Alt+D）
-    OS-->>HT: GlobalHotKeyEvent（Pressed）
-    HT->>HT: copy_selection(500ms)：等修饰键松开→记原剪贴板/序列号→SendInput Ctrl+C→轮询序列号/读剪贴板→decide
-    HT->>OS: Visible(true) + restore_window_native（先取词再恢复并前置 LexiCode）
-    HT->>UI: WorkerMsg::Captured { outcome } + request_repaint
-    UI->>UI: logic() → poll_worker → clean_captured（首行/normalize/200 字符）
-    UI->>DB: find(term)（force=false）
-    alt 命中且 explanation 非空
-        DB-->>UI: WordEntry
-        UI->>UI: 直接展示缓存，in_book=true
-    else 未命中且 pending=false
-        UI->>QT: 启动线程 llm::explain(settings, term)
-        QT->>API: POST /chat/completions（stream=false；官方端点带 thinking）
-        API-->>QT: choices[0].message.content（length 截断时追加警告）
-        QT->>UI: WorkerMsg::Explained + request_repaint
-        UI->>UI: pending=false；校验 term == normalize_term(input)；不符则丢弃
-        UI->>UI: 渲染 result
-        opt auto_save=true
-            UI->>DB: upsert(term, explanation)（失败时保留 result 并报错）
-        end
-    end
-```
-
-重复启动（第二实例）的激活消息流（与上面的取词流程独立）：
-
-1. 第二个 `lexicode.exe` 启动 → `main()` 开头 `single_instance::acquire()` 返回 `Ok(None)`（命名互斥量已存在）；
-2. 调用 `activate_existing()`：循环 `FindWindowW("LexiCodeTray", null)` 找到旧实例托盘窗口 → `PostMessageW(hwnd, WM_APP+2, 0, 0)` → 成功即返回 `true`；
-3. 旧实例托盘窗口的 `tray_wnd_proc` 命中 `SHOW_REQUEST_MESSAGE` 分支 → `request_show()`（`SHOW_REQUESTED = true` + `APP_CTX.request_repaint()`）；
-4. 旧实例 `logic()` 的 `take_show_request()` 取到请求 → `show_window(ctx)`：`ViewportCommand::Visible(true)` + `Focus` + `restore_window_now()`（`FindWindowW(None, "LexiCode")` 恢复/置前）+ `request_repaint()`；
-5. 若旧实例托盘窗口尚未建好（如刚启动）或托盘不可用：第二实例走 `FindWindowW(null, "LexiCode")` 兜底，直接 `ShowWindow(SW_RESTORE/SW_SHOW)` + `SetForegroundWindow`；
-6. 第二实例 `return Ok(())` 退出（不建窗口、不注册热键、不占托盘；`activate_existing()` 返回 `false` 时也只 `eprintln!` 一句并退出）。
-
-### 3.4 缓存命中与「重新解释」
-
-- **缓存命中**：见 3.2 第 8 步。命中条件为 `force == false`、`find` 返回 `Some`、且 `explanation.trim()` 非空。`find` 使用 `WHERE term = ?1`，由于列定义为 `TEXT NOT NULL UNIQUE COLLATE NOCASE`，ASCII 大小写不同也会命中同一行；返回的 `entry.term` 是首次插入时保留的原始大小写，界面展示和「重新解释」会使用该 `entry.term`。
-- **「重新解释」**：查词页按钮在 `!pending && !result_term.is_empty()` 时可用；点击后取 `result_term`（为空时回退到 `input`），调用 `start_lookup(ctx, term, true)`（`app.rs:727-734`）。`force = true` 会跳过第 8 步的 `wordbook.find`，直接向模型发请求。成功后是否写库取决于 `auto_save`：
-  - `auto_save == true`：`upsert` 命中冲突并更新同一行的 `explanation` 与 `updated_at`，`created_at` 保留，`in_book = true`；
-  - `auto_save == false`：结果只展示在内存，`in_book = false`（即使数据库中已有该词条），需要再点「加入生词本」才会写库。
-- **过期结果丢弃**：查询线程回传的 `term` 与当前 `normalize_term(&self.input)` 不一致时，`poll_worker` 直接 `continue` 丢弃该结果，不覆盖当前 `result`、不写库（`app.rs:511-517`）；`pending = false` 在匹配校验前执行，仍有窄边界（见 9.2 第 3 条）。
-- **启动后缓存命中**：数据库位于 `%APPDATA%\LexiCode\wordbook.db`，跨会话保留；启动时 `ensure_entries()` 只预加载 `entries` 列表，真正的查词命中仍由 `start_lookup` 调 `wordbook.find` 完成（见 3.1 第 6 点）。
-- **生词本页「查看」**：不经过 `find` 或网络，直接把 `WordEntry` 的 `term`/`explanation` 填入查词页（`in_book = true`，切到查词页签），状态栏提示可点「重新解释」刷新。
-
-### 3.5 其他查词与显示入口
-
-| 入口 | 行为 |
+| 模块 | 职责与关键实现 |
 | --- | --- |
-| 输入框回车 / 「解释」按钮 | 取输入框文本调用 `start_lookup(ctx, input, false)`；`pending` 时按钮禁用，文案变为「查询中…」。 |
-| 「从剪贴板取词」 | 调用 `capture::read_clipboard_text()` 读取当前剪贴板，经 `clean_captured` 后调用 `start_lookup(ctx, term, false)`；不模拟按键、不修改剪贴板；读不到文本时报「剪贴板里没有可查询的文本」。不依赖全局热键是否注册成功。 |
-| 热键取词 | 见 3.2；没有选中文本时可能沿用剪贴板里原有内容，状态栏会注明「没有取到选区，已沿用剪贴板内容…」（见 9.2 第 4 条）。 |
-| 生词本页「查看」 | 直接展示已保存解释，不触发请求。 |
-| 「重新解释」 | `force = true`，绕开缓存重新请求，见 3.4。 |
-| 托盘图标左键 / 双击 | 托盘回调置 `SHOW_REQUESTED`；`logic()` 取到后调用 `show_window(ctx)`（`Visible(true)` + `Focus` + `restore_window_now()` + `request_repaint`）。 |
-| 托盘右键菜单「打开 LexiCode」 | 同左键显示；「退出」置 `QUIT_REQUESTED`，`logic()` 设 `allow_close = true` 并 `ViewportCommand::Close` 真正退出。 |
-| `--minimized` 启动 | 启动时窗口初始不可见；首帧 `logic()` 调 `hide_to_tray` 只驻留托盘（托盘创建失败时忽略该参数并正常显示窗口）。 |
+| `src/main.rs`（约 117 行） | 进程入口。`#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`（L1）；先取单实例互斥量（`single_instance::acquire()`，L18–31），已有实例则 `activate_existing()` 后直接退出；读取 `Settings::load()`；识别 `--minimized`（`autostart::MINIMIZED_ARG`，L36–38）；创建 `GlobalHotKeyManager` 并注册热键，失败不退出而是把错误放进 `HotkeyStartup`（`HotkeyStartup { manager, registered, label, error }`，L74–79）；按设置构造 `ViewportBuilder`（560×720、最小 460×560、标题 `LexiCode`、窗口图标、置顶/固定大小、`with_visible(!start_hidden)`，L81–103）；`run_native` 启动 `LexiCodeApp::new`（L105–115）。 |
+| `src/lib.rs`（约 21 行） | 导出 15 个库模块：`app, autostart, capture, conflict, hotkey, i18n, llm, settings, single_instance, term, theme, tray, tts, uia, wordbook`，供 `tests/**` 集成测试直接调用。 |
+| `src/app.rs`（约 3080 行） | egui 应用核心：三页签 UI（查词/生词本/设置）/顶栏/状态栏、查询状态机、后台线程与 `mpsc` channel、热键提示卡与白名单确认、主题与界面语言即时切换、数据目录迁移、托盘/关闭拦截、热键切换/重试、markdown 简易渲染、生词本/设置/缓存 UI、自定义预览与内联标记。 |
+| `src/llm.rs`（约 557 行） | OpenAI 兼容 `/chat/completions` 客户端。`PROMPT_VERSION = "v3-2026-12-20"`（L12）；三套 `SYSTEM_PROMPT_*`（简洁/详解/整句，L14–84）；`explain()`（L114）与 `explain_text()`（L126）；`ping()`（L251）；`effective_max_tokens()`（简洁词条 `clamp(1, 600)`，L138–143）；输出语言指令（`language_instruction`，L154–159）；`sends_thinking_flag()` 只对 `api.deepseek.com` 发 `thinking`（L270–273）；`build_payload` 含 `model/messages/temperature/max_tokens/stream=false`（L275–292）；`request` 超时 120s、连接 15s、400/422 含 `thinking` 时去字段重试一次（L294–327）；`build_user_prompt(term, style, language)`（L358–375）；`build_text_prompt`（L377–379）；空内容、`finish_reason == "length"` 警告、错误提取与截断；13 个单测（L403–555）。 |
+| `src/wordbook.rs`（约 953 行） | rusqlite 数据层：`Wordbook` 单连接；三张表 `words` / `lookup_cache` / `lookups`（DDL 见 §5.1）；`upsert/find/list/delete/delete_by_term/count`；`cache_get/cache_put/cache_count/cache_clear`；`checkpoint`（迁移前 `PRAGMA wal_checkpoint(TRUNCATE)`）；`record_lookup/lookup_stats`；CSV / Anki / TXT 导入导出与辅助解析；17 个单测（含 TXT 6 个、缓存/统计 3 个）。 |
+| `src/capture.rs`（约 583 行） | 取词管道：`read_clipboard_text`（arboard）、`CaptureSource { Selection, Clipboard }`、`Captured`；`copy_selection(500ms)` 先尝试 UIA（独立 worker + 预算），失败回退 Ctrl+C；回退路径等待修饰键释放（最多 800ms + 30ms）、保存原剪贴板、`SendInput` 注入 Ctrl+C、轮询剪贴板序列号（15ms）、读取（变化后 400ms / 未变化 120ms，20ms 间隔）、按 `decide()` 判定、还原纯文本剪贴板；13 个单测（`decide` / UIA 回退策略 / `Captured` 等）。 |
+| `src/uia.rs`（约 308 行） | Windows UI Automation `TextPattern` 取选区：COM MTA（`CoInitializeEx` + `CoUninitialize` guard）、`GetFocusedElement`、沿 ControlView 最多 6 层祖先、`GetSelection` 取首个 range、`GetText(-1)`；`sanitize_selection`（≤2000 字符、≤2 行、拒绝非空白控制字符、折叠空白）；非 Windows 返回 `None`；10 个单测（全部测 `sanitize_selection`）。 |
+| `src/hotkey.rs`（约 324 行） | 热键文本解析/规范化/格式化：`DEFAULT_HOTKEY = "Ctrl+Alt+D"`、`HotkeySpec`、`normalize_hotkey`、`format_hotkey`/`format_hotkey_of`、`describe_register_error`；修饰键 Ctrl/Alt/Shift/Win，主键 A–Z、0–9、F1–F12，至少一个修饰键；9 个单测。 |
+| `src/conflict.rs`（约 127 行） | 热键冲突白名单：`normalize_process_names`（按中英文逗号/分号/换行拆分、取文件名、小写、补 `.exe`、去重排序）；`find_running`（Toolhelp32 进程快照，跳过自身 PID，按 exe 名忽略大小写匹配）；`terminate`（仅对传入 PID 调 `OpenProcess(PROCESS_TERMINATE)` + `TerminateProcess`，跳过 0/4/自身）；非 Windows 返回空/错误；2 个单测。 |
+| `src/settings.rs`（约 481 行） | 设置模型与路径解析：18 个字段（L77–110）及默认值（L112–135）；`AnswerStyle`（L11–40）、`EXPLAIN_LANGUAGES` 8 种语言（L43–52）、`ResolvedDataDir`（L68–73）；`Settings::load`（缺省/非法值回退、空 base_url/model 回填、`DEEPSEEK_API_KEY` 兜底，L138–194）；`save`（写 `for_disk(env_api_key)` 副本，L196–204）；`for_disk`（抹掉等于环境变量的 Key，L210–219）；`has_api_key`、`endpoint`、`env_api_key`；`app_data_dir`/`settings_path`（settings.json 固定在 `%APPDATA%\LexiCode`）与 `resolve_data_dir`/`data_dir_or_default`/`data_dir_error`/`wordbook_path_for`/`audio_dir_for`；5 个单测。 |
+| `src/term.rs`（约 248 行） | 词条规范化与判断：`normalize_term`（外层标点裁剪 + 仅剥一层配对最外层 `<...>` 泛型尖括号，L8–17/23–84）；`split_identifier`（camelCase / snake_case / 缩写边界，L92–126）；`spoken_form`（L129–136）；`has_cjk`（L138–148）；`looks_like_text`（含中文句读或多段空白分隔即按文本，L154–166）；8 个单测。 |
+| `src/tts.rs`（约 988 行） | Windows 朗读：`Speaker`（`Arc<SpeechHandle>` 可克隆共享，L131）；`speak`/`speak_with_cache`/`stop`；缓存策略 `cache_plan`（`PlayCached` / `Generate` / `DirectOnly`，L491）；`audio_cache_dir`（数据目录下 `audio/`，每次按 `Settings::load()` 解析，L505–507）、`audio_cache_path`（FNV-1a 64 键 + 16 位十六进制 + `.wav`，`CACHE_KEY_DOMAIN = "sapi-wav-v1"`，按 `has_cjk` 选 `zh-default`/`en-US`，L558–575）；首次用 PowerShell（Windows PowerShell 5.1 优先、`CREATE_NO_WINDOW`）生成 WAV，之后 `PlaySoundW` 异步播放；生成超时 10s、轮询 10ms；生成失败回退即时朗读；`stop()` 与 `SpeechHandle::drop` 停播并杀子进程；`clear_audio_cache` 只清顶层 `.wav`/`.mp3`；14 个单测（含 1 个 `#[cfg(not(windows))]` 测试）。 |
+| `src/tray.rs`（约 281 行） | 系统托盘：Win32 隐藏窗口类 `LexiCodeTray`（`TRAY_WINDOW_CLASS`）与 `Shell_NotifyIconW`；左键/双击 → `SHOW_REQUEST`、右键菜单（打开/退出）、`SHOW_REQUEST_MESSAGE`（`WM_APP + 2`）由托盘窗口过程转成显示请求；跨线程原子标记 `SHOW_REQUESTED`/`QUIT_REQUESTED` + `take_show_request`/`take_quit_request`；`trim_working_set`（`EmptyWorkingSet`）；`Drop` 移除托盘图标并销毁窗口；非 Windows `Tray::new` 返回 `Err("系统托盘仅支持 Windows")`。**未处理 `WM_TASKBARCREATED`**（见 §9.3）。 |
+| `src/autostart.rs`（约 190 行） | 开机自启：`MINIMIZED_ARG = "--minimized"`；读/写 HKCU `Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值（REG_SZ）；`startup_command(exe)` = `"<exe>" --minimized`；`is_enabled`/`enable`/`disable`/`sync`；非 Windows 的 `is_enabled` 返回 `Ok(false)`、`enable` 报错、`disable` 为 `Ok(())`；2 个单测（命令引号、`--minimized` 稳定）。 |
+| `src/single_instance.rs`（约 158 行） | 单实例：命名互斥量 `Local\LexiCode.SingleInstance`；`acquire() -> Result<Option<Guard>>`（`Some` 表示本进程是首实例并持有 guard 直到退出）；`activate_existing()` 最多等 5s，优先给已有实例托盘窗口 Post `SHOW_REQUEST_MESSAGE` 走正常显示流程，兜底按窗口标题 `LexiCode` 恢复并置前；1 个单测（互斥量排他，Windows-only）。 |
+| `src/theme.rs`（约 686 行） | 主题：`Theme { Auto, Light, Dark }`（L16）；`Palette` 9 个颜色字段（L66）与 `DARK`/`LIGHT` 调色板（L97–120，hex 见 §7.7）；`palette`、`resolve`（Auto 跟随系统，未知回退深色，L133）、`detect_system_dark`（读 `RawInput::system_theme` / `Context::system_theme`，L146）、`apply_theme`（装深/浅两套 visuals + `ThemePreference`，L159）、`build_visuals`、`apply_style`、`card_frame`；13 个单测。 |
+| `src/i18n.rs`（约 148 行） | 界面语言：`Lang { ZhCn = "zh-CN", EnUs = "en-US" }`（L7）；`parse`（接受 `zh-CN`/`zh_cn`/`zh` 与 `en-US`/`en_us`/`en`，空/非法有中文错误，L22–33）；`as_str`/`label`/`is_en`/`pick(zh, en)`；无 key 表，调用方内联双语；6 个单测。 |
+| `build.rs`、`assets/` | `build.rs` 在 Windows MSVC 下找 `rc.exe`（PATH 或 Windows Kits），把 `assets/lexicode.ico` 与 VERSIONINFO 编进资源并链接进 exe；VERSIONINFO 的 `FileVersion`/`ProductVersion` 读取 `CARGO_PKG_VERSION`（当前 `0.2.0`，lead 已核对）；找不到/失败时打印 `cargo:warning` 跳过。`assets/make_icon.py` 生成 1024 母版图标及 `lexicode.ico`（16–256 多尺寸）、`lexicode-256.png`、`icon-64.rgba`（窗口图标用）。 |
 
-### 3.6 失败与边界分支
+### 1.2 测试文件
 
-| 场景 | 行为 / 用户可见提示 |
-| --- | --- |
-| 全局热键管理器初始化失败 | 不退出：`manager = None`、`hotkey_ok = false`；窗口照常打开，状态栏显示错误（若同时数据库打开失败，数据库错误优先，`app.rs:166-170`）；热键监听线程仍启动；状态栏右侧显示「热键 X（未生效）」；设置页可换组合，但 `try_switch_hotkey` 会返回「全局热键管理器初始化失败，无法注册热键（重启程序再试）」。`eprintln!` 在 release 无控制台时不可见。 |
-| 全局热键注册失败（被占用等） | 不退出：`HotkeyStartup.registered = None`，`error` 为中文说明，状态栏显示错误（数据库错误优先）；监听线程仍启动；状态栏显示「热键 X（未生效）」；可手动复制后用「从剪贴板取词」，或到设置页换组合/关闭占用程序后重试。 |
-| 运行期改键失败 | `switch_hotkey` / `try_switch_hotkey`（`app.rs:371-392, 1248-1287`）：先注销旧键 → 注册新键；新键失败则尝试把旧键注册回去，错误文案带「（已保留旧热键 X）」；若旧键也恢复失败则提示「旧热键 X 也没能恢复」，`current_hotkey = None`；不写盘。设置页「应用」或「保存设置」时失败会显示红字，保存设置场景还会注明「；其它设置未保存」。 |
-| 修改热键输入非法 | `normalize_hotkey` 返回中文错误：空、空部分、重复修饰键、缺主键、多主键、无法识别的部分、缺修饰键等；状态栏「热键无效：{e}」，旧热键继续生效，不写盘。 |
-| 托盘创建失败（或非 Windows） | `tray = None`：关闭窗口即正常退出；`--minimized` 被忽略（`start_hidden = false`），窗口正常显示；不影响查词/热键。 |
-| 关闭窗口（有托盘） | `logic()` 检测到 `close_requested` 且 `allow_close == false` 且 `tray.is_some()`：发 `ViewportCommand::CancelClose` 并 `hide_to_tray`（`Visible(false)` + `EmptyWorkingSet`）；进程继续驻留托盘。托盘菜单「退出」会先置 `allow_close = true` 再 `Close`，此时不再拦截。 |
-| 重复启动（已有实例在跑） | `single_instance::acquire()` 返回 `Ok(None)`；`activate_existing()` 最多等约 5 秒，优先给旧实例托盘窗口 Post `WM_APP+2`（走 `show_window`），兜底按标题 `LexiCode` 恢复并置前；随后第二实例以 `exit 0` 退出，不建窗口/不注册热键/不建托盘。找不到旧窗口时只 `eprintln!` 一句，仍退出（不会双开）；若 `acquire()` 本身报错则打印后继续启动（放行，极端情况可能双开）。详见 3.1、3.3 与 9.2 第 1 条。 |
-| 托盘图标丢失（Explorer 重启） | 当前 `tray.rs` 未处理 `WM_TASKBARCREATED`，图标不会自动重建（见 9.2 第 2/15 条）；窗口若已隐藏，可用热键、重启或再次启动 exe（第二实例会激活旧实例主窗口）找回。 |
-| 取词超时或剪贴板为空 | `copy_selection` 返回「没有取到文本：请先在任意应用里选中一个词，再按热键」，状态栏展示。 |
-| 没选区但旧剪贴板非空 | 返回 `Captured { source: Clipboard }`；按旧剪贴板内容查词，状态栏显示「没有取到选区，已沿用剪贴板内容「{term}」（正在请求模型解释…）」（缓存命中时为缓存提示）；原剪贴板不动。 |
-| 取到的文本清理后为空 | 状态栏「没有取到可查询的词条」。 |
-| 词条为空 / 超过 200 字符 | `start_lookup` 直接报错，不请求模型；`llm::explain` 内还有同样上限的二次校验（「词条太长（上限 200 字符），请只选一个单词或标识符」）。 |
-| 未配置 API Key / 模型名为空 | `llm::validate` 返回错误，状态栏展示；不会发起网络请求。 |
-| 查询尚未结束又发起新查询 | 显示「上一个查询还没结束，请稍候…」；缓存命中路径除外。过期结果不会覆盖当前词条（按 `term` 丢弃），但 `input` 在 `pending` 检查前已被改写，仍可能丢弃在途结果（见 9.2 第 3 条）。 |
-| 网络超时 / 连接失败 | `llm` 分别报「请求超时（120 秒），请检查网络或稍后重试」「无法连接到 {endpoint}：…」或「请求失败：…」。 |
-| 接口返回非 2xx | 报「接口返回 {status}：…」，错误信息优先从响应 JSON 的 `error.message`、`message`、`error` 字段提取，否则截断响应正文到 300 字符。 |
-| 接口返回 400/422 且响应体提及 `thinking` | 仅当本次 payload 含 `thinking`（DeepSeek 官方端点）时触发：`request` 去掉 `thinking` 字段后自动重试一次；重试仍失败则按普通「接口返回 {status}：…」报错。其它状态码或未提及 `thinking` 的 400/422 不重试。 |
-| 接口返回非 JSON | 报「接口返回的不是合法 JSON：…」。 |
-| 模型返回空内容（`content` 为空或缺失） | 若 JSON 中有 `choices[0].finish_reason`，报「模型没有返回解释（finish_reason = {reason}），可以尝试调大 max_tokens」；否则报「模型返回了空内容，请稍后重试」（`llm.rs:63-68`）。 |
-| 内容非空但 `finish_reason == "length"` | `llm::explain` **不报错**，在内容末尾追加「⚠️ 输出达到 max_tokens 上限，可能被截断：把设置里的 max_tokens 调大后点「重新解释」。」（`llm.rs:70-76`）后正常返回；界面、复制、自动保存/生词本都会带上该警告。其它 `finish_reason` 不追加警告。 |
-| 开启深度思考（`thinking = true`，DeepSeek 官方接口） | 请求体带 `"thinking": {"type": "enabled"}`；模型耗时与 token 消耗可能明显增加，仍受 120 秒总超时与 `max_tokens` 上限约束；界面仍只显示 spinner 与「模型思考中…」。非官方端点不会发送该字段，开关不生效。 |
-| 自动保存失败 | 状态栏报「自动加入生词本失败：…」；本次解释仍保留在 `result`，`in_book = false`；`poll_worker` 用 `continue` 继续处理同一帧的后续消息，不中断（`app.rs:523-527`）。 |
-| 生词本数据库打开失败 | 回退内存库运行，状态栏提示路径与错误，本次会话保存的词条在退出后丢失。 |
-| 朗读启动失败 / 停止朗读 | `Speaker::speak` 返回错误，状态栏展示；点「停止朗读」调用 `Speaker::stop()`，状态栏显示「已停止朗读」（查词页与生词本页均可用）。 |
-| 保存设置时热键/开机自启失败 | 热键切不过去时**不保存任何设置**（「{msg}；其它设置未保存」）；热键输入非法时「热键无效：{e}；请改正后再保存」。设置本身保存成功但 `autostart::sync` 失败时，状态栏为「设置已保存到 {path}；但开机启动设置失败：{e}」。 |
-| 置顶按钮保存设置失败 | 顶栏「置顶/已置顶」会切换内存中的 `settings`/`draft` 并由下一帧应用；`Settings::save()` 失败时状态栏显示「保存设置失败：{e}」，但**不回滚**内存状态（见 9.2 第 17 条）。 |
+| 文件 | 测试数 | 覆盖内容 |
+| --- | --- | --- |
+| `tests/regression_integration.rs` | 6 | CSV 往返不追加时间戳、重复往返稳定、表头样式数据行保留、Anki `#define`/`#include` 等 `#` 词条保留、`thinking` 默认 false 与序列化、旧 settings 缺字段兼容。 |
+| `tests/settings_integration.rs` | 6 | 设置默认值/序列化回环、`thinking`/`pinned`/`fixed_size`/`start_with_windows`/`hotkey` 等新旧字段兼容、`endpoint()` 拼接。 |
+| `tests/term_integration.rs` | 10 | `normalize_term`、`split_identifier`、`spoken_form`、`has_cjk` 及泛型尖括号等。 |
+| `tests/txt_integration.rs` | 6 | TXT 块格式/TSV/纯词表导入、Markdown 与标记样式行的转义往返、CRLF、重复导入更新、缺失文件报错。 |
+| `tests/wordbook_integration.rs` | 12 | SQLite 生词本/缓存/统计/CSV/Anki 的集成行为。 |
 
-## 4. 线程模型与共享状态
+集成测试全部离线运行，只用临时目录中的临时文件（文件名带 PID/序号），不启动 GUI、不访问网络、不改 `%APPDATA%`。
 
-### 4.1 线程一览
+---
 
-| 线程 / 进程 | 创建位置 | 数量与生命周期 | 职责 | 回传 UI 的消息 |
-| --- | --- | --- | --- | --- |
-| UI 主线程 | `main` 中的 `eframe::run_native`（winit 事件循环） | 1 个，进程级 | 初始化 `LexiCodeApp`（含托盘窗口创建）；`logic()` 每帧 `poll_worker`、处理托盘请求/关闭拦截/首次隐藏；`ui()` 绘制三页签并应用窗口偏好；全部 `Wordbook` 读写、TTS 调用、文件对话框、设置保存、热键切换（`GlobalHotKeyManager` 的 `unregister`/`register`）；托盘窗口过程也在本线程消息泵中执行 | 消费所有 `WorkerMsg`；消费 `take_show_request`/`take_quit_request` |
-| 热键监听线程 | `LexiCodeApp::new`（**无条件启动**，`app.rs:180-204`） | 1 个，持续运行；channel 发送失败（UI 退出）时 `break`；连续按键串行处理 | 阻塞等待 `GlobalHotKeyEvent::receiver().recv()`；过滤 `Pressed`；**直接同步取词**（`copy_selection(500ms)`，含最多 800 ms 等待修饰键松开、模拟 Ctrl+C、读剪贴板并还原）→ `Visible(true)` → `restore_window_now()` | `WorkerMsg::Captured { outcome: Result<capture::Captured, String> }` |
-| 查询线程 | `start_lookup`（UI 线程） | 每次 LLM 查询 1 个；正常由 `pending` 限制为 1 个；过期结果按词条丢弃，状态机残余边界见 9.2 第 3 条 | `llm::explain`（阻塞 HTTP，最长 120 秒） | `WorkerMsg::Explained { term, outcome }` |
-| 连接测试线程 | `test_connection`（UI 线程） | 每次测试 1 个；`testing` 防重入 | `llm::ping`（`max_tokens = 1`；与 `explain` 共用 `build_payload`，DeepSeek 官方接口下同样按 `settings.thinking` 带 `thinking`，默认 `disabled`） | `WorkerMsg::Pinged { outcome }` |
-| PowerShell 子进程 | `Speaker::speak`（UI 线程触发） | 每次朗读 1 个；新朗读前 `kill` + `wait` 上一个；`CREATE_NO_WINDOW` 启动；点「停止朗读」或最后一个 `Speaker` drop 时结束（`tts.rs:16-37`） | 调 `System.Speech` 朗读文本 | 无（通过 stdin 传文本，stdout/stderr 丢弃） |
+## 2. 一次查词的数据流
 
-说明：`eframe` 的事件循环在 UI 主线程运行；`LexiCodeApp` 不是 `Send`/`Sync` 共享对象，后台线程只获得 `Sender<WorkerMsg>`、`egui::Context` 克隆以及必要的 `Settings` 克隆，不会触碰 `LexiCodeApp` 内部状态。托盘窗口（隐藏的 Win32 窗口）在 UI 线程创建，其窗口过程 `tray_wnd_proc` 只设置原子标志并 `request_repaint()`；真正的显示/退出动作由 `logic()` 在 UI 线程执行。
+### 2.1 启动与初始状态
 
-### 4.2 `WorkerMsg` 与 channel 唤醒
+1. `main` 先取 `single_instance::acquire()`：若已有实例在跑，`activate_existing()` 后直接 `return`，不创建窗口/托盘/热键。
+2. `Settings::load()` 读取 `%APPDATA%\LexiCode\settings.json`（缺失/解析失败用默认值；非法字段回退；空 `base_url`/`model` 回填；`api_key` 为空时用 `DEEPSEEK_API_KEY` 兜底）。
+3. 启动参数含 `--minimized` 时记录 `start_hidden = true`。
+4. 解析设置中的热键（默认 `Ctrl+Alt+D`），创建 `GlobalHotKeyManager` 并注册；初始化或注册失败不退出，错误放进 `HotkeyStartup`。
+5. 用设置构造 `ViewportBuilder`（大小/最小尺寸/标题/图标/置顶/固定大小/可见性）并 `run_native`。
+6. `LexiCodeApp::new`（`app.rs:178`）：应用主题（`Theme::parse`）与界面语言（`Lang::parse`）；打开 `Wordbook::open(settings::wordbook_path_for(&settings))`，失败则退回内存库并在状态栏报错；创建托盘（`tray::Tray::new` 失败则该次以隐藏状态启动会被取消，`start_hidden = start_hidden && tray.is_some()`）；创建 `mpsc::channel`；**无条件启动热键监听线程**（`app.rs:239–263`，因为启动时注册失败后仍可能在设置页换键成功）；加载生词本缓存（`ensure_entries`）与刷新冲突进程（`refresh_conflict_processes`）。
+7. 生词本表与 `lookup_cache` 表随 `Wordbook::open` 创建/打开；启动时不做预热查询，生词本与查询缓存的命中都是进程内 SQLite 即时查询，因此重启后仍能命中（见 §2.4）。
 
-`app.rs` 内定义（`app.rs:22-33`）：
+### 2.2 热键取词到结果展示（主链路）
 
-```rust
-enum WorkerMsg {
-    Captured { outcome: Result<capture::Captured, String> },
-    Explained { term: String, outcome: Result<String, String> },
-    Pinged { outcome: Result<(), String> },
-}
+```text
+[热键线程]                         [UI 线程 (egui update)]            [查询线程]
+GlobalHotKeyEvent::receiver()      
+  Pressed ──► copy_selection(500ms)
+              ├─ UIA probe（worker，≤500ms）── 命中 ──► Captured{Selection}
+              └─ 回退 Ctrl+C + 剪贴板 ─────────────► Captured{Selection|Clipboard} / Err
+  Visible(true) + restore_window_now()
+  channel.send(Captured) + request_repaint()
+                                    poll_worker（每帧）
+                                      clean_captured ─► start_lookup
+                                                          ├─ 生词本命中 → 直接展示
+                                                          ├─ 查询缓存命中 → 直接展示
+                                                          └─ pending=true, spawn ──► llm::explain / explain_text
+                                    poll_worker（下一帧） ◄── channel.send(Explained) + request_repaint() ◄──┘
+                                      pending=false；过期校验；写 result / 缓存 / 统计 / auto_save
 ```
 
-- channel 为 `std::sync::mpsc::channel::<WorkerMsg>()`（无界）；`Sender` 通过 `tx.clone()` 分发给后台线程，`Receiver` 只保存在 `LexiCodeApp`，仅在 UI 线程使用。
-- 每个后台线程在 `send` 之后调用 `ctx.request_repaint()`（`egui::Context` 的克隆可跨线程使用），主动唤醒 UI 事件循环；因此即使窗口没有鼠标/键盘输入，UI 也会尽快执行下一帧并排空 channel。
-- 发送结果一般用 `let _ = tx.send(...)` 忽略：接收端被丢弃说明应用正在退出；热键监听线程遇到发送失败会 `break` 退出循环。
-- **`poll_worker` 在 `eframe::App::logic` 中调用**（`app.rs:1200-1203`），用 `while let Ok(msg) = self.rx.try_recv()` 一次性处理当前已到达的所有消息；`ui()` 只负责绘制。窗口隐藏到托盘时 eframe 不跑 `ui()` 但会跑 `logic()`，所以隐藏期间的查词结果、托盘请求、关闭拦截仍能处理。
-- 消息与状态标志的对应关系：
-  - `Captured` → 处理取词结果（窗口已由热键线程恢复并置前）；`Ok` 且清洗后非空则 `start_lookup`，`Clipboard` 来源会补充「没有取到选区…」状态；失败/空则报错；
-  - `Explained` → 清除 `pending`；若 `term` 与当前输入不符则丢弃；否则写入 `result`，按 `auto_save` 决定是否写库（失败时保留结果、报错并 `continue`）；
-  - `Pinged` → 清除 `testing`，更新状态栏。
+1. **热键触发**：热键监听线程（`app.rs:239–263`）阻塞在 `GlobalHotKeyEvent::receiver().recv()`；收到 `HotKeyState::Pressed` 后，**直接在该线程内**调用 `capture::copy_selection(Duration::from_millis(500))`。之所以不在 UI 线程取词：窗口最小化或隐藏到托盘时 Windows 不发 `WM_PAINT`，egui 的 `update()`/`poll_worker` 可能不运行；若先通知 UI 再取词会卡住。顺序也重要：先让 `Ctrl+C` 发给用户正在用的前台程序，再恢复 LexiCode 窗口（否则复制会发给 LexiCode 自己）。
+2. **取词（UIA 优先，Ctrl+C 回退）**：
+   - UIA：`copy_selection` 在预算 `min(timeout, 500ms)` 内启动 worker（线程名 `lexicode-uia-probe`）调用 `uia::selection_text()`，最多查 6 层祖先；命中后 `sanitize_selection` 清洗，返回 `Captured { text, source: Selection }`，不触碰剪贴板、不发键。若上一次 UIA 探测仍卡着（`UIA_PROBE_IN_FLIGHT`），本次直接跳过 UIA。
+   - 回退：`copy_selection_via_ctrl_c`（`capture.rs:199`）先等修饰键释放（最多 800ms）+ 30ms；保存原剪贴板文本；记录剪贴板序列号；`SendInput` 发 Ctrl+C；每 15ms 轮询序列号最多 500ms；序列号变化后最多 400ms、未变化最多 120ms 读取（20ms 间隔）；按 `decide(previous, changed, text)` 得到 `Selection` / `Clipboard` / `Empty`，`Selection` 时尽量还原纯文本剪贴板，`Empty` 报错“没有取到文本：请先在任意应用里选中一个词，再按热键”，`Clipboard` 时沿用旧剪贴板并标记来源。
+3. **恢复窗口与投递**：热键线程先 `send_viewport_cmd(Visible(true))`，再 `restore_window_now()`（Win32 `FindWindowW` + `IsIconic` + `ShowWindow` + `SetForegroundWindow`，见 `app.rs:2735`/`2755`），然后 `channel.send(WorkerMsg::Captured { outcome })` 并 `request_repaint()`。
+4. **清洗**：UI 线程 `poll_worker`（`app.rs:1130`）收到 `Captured`，先 `clean_captured`（`app.rs:2865`）：按行取第一个非空行 → `normalize_term` → 超过 `MAX_TERM_CHARS = 200` 截断；空则状态栏提示“没有取到可查询的词条”。
+5. **发起查询**：`start_lookup(ctx, raw, false)`（`app.rs:948`）。先判断 `looks_like_text`：看起来像整句/段落时走文本模式（折叠空白、长度上限 2000），否则按词条规范化（上限 200、空则提示）。随后：
+   - 生词本命中（`!force && !text_mode`）：`wordbook.find(term)` 且解释非空 → 直接展示，状态栏“已从生词本读取；点「重新解释」可让模型给出最新解释”；不请求模型。
+   - 若 `pending == true` → 状态栏“上一个查询还没结束，请稍候…”并返回（不改已有结果；注意 `input` 已在检查前写入，见 §9.3 的竞态说明）。
+   - 查询缓存命中（`!force && !text_mode`）：`wordbook.cache_get(term, style, model, language, PROMPT_VERSION)` → 命中则展示，状态栏“缓存命中（0 token）「{term}」；点「重新解释」可重新请求模型”，记一次 0 token 的 `record_lookup`，`cache_entries` 刷新。
+   - 未命中：置 `pending=true`、清空旧结果、设置 `result_style`/`result_is_text`/`result_usage`/`result_cached`，状态栏“正在请求模型解释「{term}」…”（文本模式为“正在请求模型翻译「{term}」…”）；`std::thread::spawn` 查询线程调 `llm::explain(&settings, &term, style)` 或 `llm::explain_text(&settings, &term)`，把 `WorkerMsg::Explained { term, style, text_mode, outcome }` 发回并 `request_repaint()`。
+6. **结果处理**：`poll_worker` 收到 `Explained` 后先 `pending=false`，再用当前输入做**过期校验**（词条模式 `normalize_term(&input)`、文本模式 `trim`；`term != expected` 则丢弃，不覆盖当前输入对应结果）。成功时写 `result`（Markdown）、`result_term`、`result_style`、`result_usage`、`result_cached=false`、`result_is_text`；`record_lookup` 记账（文本模式 `style` 记为 `text`；失败忽略）；非文本且 `finish_reason != "length"` 时写查询缓存（`cache_put`），失败只更新状态栏；非文本且 `auto_save` 开启时 `upsert` 到生词本（失败状态栏提示并 `continue`，不会中断本帧后续消息处理；成功则 `in_book=true` 并刷新列表）。文本模式不写生词本、不写查询缓存；普通结果状态栏“已解释「{term}」”、文本“已翻译”、自动保存成功“已解释并自动加入生词本「{term}」”。失败则清空结果并显示错误。
+7. **展示**：`lookup_tab`（`app.rs:1378`）在结果区先显示 `format_usage_line`（简洁/详解、token 用量、缓存命中），再用 `render_markdown` 渲染；生词本/缓存命中的结果只读展示，输入框内容保留，可用“重新解释/重新翻译”强制重新请求。
+8. **自动保存**：仅 `auto_save && !text_mode`；`upsert` 会把解释写进 `words` 并更新 `updated_at`（保留 `created_at`），同时 `reload_entries`。
 
-### 4.3 UI 状态标志
+### 2.3 文本翻译模式（整句/段落）
 
-| 标志 | 置位 | 清除 | 作用 |
+- `looks_like_text`（`term.rs:154`）启发式判断：含中文句读 `。！？；，、`，或按空白切分后多于 1 段 → 文本；`getUserById`、`Vec<T>`、`snake_case_name`、`borrow` 等视为词条。
+- 文本输入在 `start_lookup` 处折叠空白，长度上限 2000（超限“文本太长（上限 2000 字符），请缩短后重试”）；`llm::explain_text` 再校验 4000 字符上限、空白文本拒绝。文本模式使用 `settings.answer_style` 选系统提示词，输出 `### 翻译 / ### 要点 / ### 术语`；`effective_max_tokens` 用设置值（不按简洁 600 限制）。
+- 文本模式不查生词本、不读写查询缓存、不参与 `auto_save`、不占拆分 chips；结果区仍显示用量行，提供“重新翻译/复制/朗读/停止朗读”。最长文本也可用输入框粘贴得到，但热键/“从剪贴板取词”入口会先经 `clean_captured`（只取首个非空行、截 200 字符），因此**通过取词不能得到长段落**（见 §9.3）。
+- 文本模式与词条模式共用 `pending`：同一时间只允许一个查询在途（但存在 §9.3 所述的窄竞态）。
+
+### 2.4 生词本、查询缓存与“重新解释”
+
+- **生词本缓存**：`words` 中的行在输入词条且解释非空时直接命中；命中不改变 `pending` 之外的统计，不写 `lookups`。空解释的占位词条（例如 TXT/CSV 导入的纯词表）不算命中，会继续走查询缓存/LLM，并在保存后补全解释。
+- **查询缓存**：`lookup_cache` 的键为 `(term, style, model, language, prompt_version)`。`cache_get` 命中时 `hit_count + 1`、刷新 `last_used_at`；`cache_put` 覆盖同键记录并清零 `hit_count`。只有非文本、`finish_reason != "length"` 的成功结果会写入；`PROMPT_VERSION` 变化会让旧提示词产生的缓存天然失效。缓存命中算一次查询但 token 记 0（`record_lookup(..., 0, 0, 0)`）；设置页显示“查询缓存：N 条（命中 0 token）”，可一键“清除查询缓存”（只清 `lookup_cache`，不清生词本与 `lookups`）。
+- **重新解释 / 重新翻译**：`Reexplain` 用 `result_term`（为空则用 `input`）调 `start_lookup(term, true)`；`force = true` 会**跳过生词本命中与查询缓存读取**，直接请求模型；成功后按规则覆盖查询缓存（若 `finish_reason == "length"` 则不写缓存）并可选自动保存。在查词页切换“简洁/详解”档位时，若当前结果词条与输入一致且非 `pending`，也会以 `force=true` 重查。
+- **启动/重启后的缓存路径**：`Wordbook::open` 打开数据目录下的 `wordbook.db`；生词本命中是 `words` 查询，查询缓存命中是 `lookup_cache` 查询。两次启动之间只要数据目录不变（或已迁移）就会继续命中；`PROMPT_VERSION`/模型/语言/档位任一变化则查询缓存不命中，生词本仍命中。
+
+---
+
+## 3. 线程模型、消息与共享状态
+
+### 3.1 线程一览
+
+| 线程 | 创建位置 | 职责 | 生命周期 |
 | --- | --- | --- | --- |
-| `pending` | `start_lookup` 启动查询线程前 | 收到 `Explained`（先清除再校验词条，过期结果也会清）；或缓存命中分支；或生词本「查看」 | 禁用「解释」「重新解释」按钮；阻止新 LLM 查询；显示 spinner |
-| `testing` | `test_connection` 启动测试线程前 | 收到 `Pinged` | 禁用「保存并测试连接」按钮，文案变「测试中…」 |
-| `in_book` | 缓存命中、手动保存成功、自动保存成功、生词本「查看」 | 新查询开始时、`Explained` 成功时（随后可由自动保存重新置位） | 控制「加入生词本」按钮与「已在生词本」提示 |
-| `entries_loaded` | 首次 `ensure_entries` | 不重置（`reload_entries` 只刷新 `entries`） | 标记生词本列表是否已从数据库加载 |
-| `tab` | 页签点击、`start_lookup` 会切到 `Lookup`、生词本「查看」 | — | 当前显示 `Lookup` / `Wordbook` / `Settings` 页签 |
-| `status` | 各操作 | 各操作 | 底部状态栏文本与是否为错误（错误用 `error_fg_color`，普通信息用弱化文字色） |
-| `allow_close` | `logic()` 收到托盘退出请求 | 不重置 | 为真时允许窗口真正关闭；否则有托盘时关闭请求被改写成隐藏 |
-| `start_hidden` | `LexiCodeApp::new`（命令行 `--minimized` 且托盘创建成功） | 首帧 `logic()` 隐藏后置 `false` | 启动时静默驻留托盘 |
-| `show_key` | 设置页「显示」复选框 | 同左 | 是否明文显示 API Key（仅 UI 草稿，不写盘） |
-| `applied_pinned` / `applied_fixed_size` | 启动时取 `settings` 初值；`apply_window_prefs` 应用后同步 | — | 与 `settings` 对比，决定是否补发 `ViewportCommand` |
-| `current_hotkey` / `hotkey_label` / `hotkey_error` | 启动时来自 `HotkeyStartup`；改键成功/失败时更新 | 改键成功时清 `hotkey_error` | 当前生效热键（`None` 表示未生效）；状态栏显示 `热键 {label}` 或 `热键 {label}（未生效）`；设置页显示「当前生效」与错误提示 |
+| UI 线程（eframe/egui 事件循环） | `main` → `run_native` | 绘制三页签；每帧 `logic`→`sync_theme`/`poll_worker`/托盘与关闭处理；所有 `Wordbook` SQL、`Settings` 保存、数据目录迁移（同步复制）、热键切换/重试、朗读调用、`preview`/`render_markdown`；`Tray` 隐藏窗口也在此线程创建并由 winit 消息泵驱动窗口过程。 | 进程主线程 |
+| 热键监听线程 | `LexiCodeApp::new`（`app.rs:239–263`） | 无条件启动；阻塞 `GlobalHotKeyEvent::receiver().recv()`；收到 Pressed 后直接调用 `capture::copy_selection(500ms)`（内部再起 UIA worker），恢复视口/窗口，发 `WorkerMsg::Captured`，`request_repaint()`。 | 进程期 |
+| UIA 探测 worker | `capture::probe_with_budget`（`capture.rs:115`） | 每次热键探测临时起线程（`lexicode-uia-probe`），MTA 初始化 COM、查焦点元素与祖先；`catch_unwind` 包裹；`ProbeSlot` 在退出/ panic 时清 `UIA_PROBE_IN_FLIGHT`。 | 单次探测（最多等 500ms；卡住的 provider 线程可能滞留，期间后续探测跳过 UIA） |
+| 查询线程 | `start_lookup`（`app.rs:948`） | 每次模型请求一个线程；调用 `llm::explain`/`llm::explain_text`（阻塞网络 I/O，超时 120s/连接 15s），发 `WorkerMsg::Explained`，`request_repaint()`。 | 单次查询 |
+| 测试/连接线程 | `test_connection`（`app.rs:2547`） | 调用 `llm::ping`，发 `WorkerMsg::Pinged`。 | 单次 ping |
+| PowerShell 子进程（非线程） | `tts.rs` | WAV 生成（10s 超时）或即时朗读；`CREATE_NO_WINDOW`；状态保存在 `SpeechHandle`，`stop()`/Drop 杀掉。 | 单次朗读/生成 |
 
-`LookupAction` 与 `WordbookAction` 枚举用于在 egui 闭包内记录用户意图，闭包结束后统一处理，避免在 UI 闭包中同时可变借用 `self` 的多个字段；这是 UI 层的主要状态机组织方式。
+### 3.2 `WorkerMsg` 与 `poll_worker`
 
-### 4.4 共享数据归属
+`app.rs:26–39` 定义：
 
-- **`Wordbook`（`rusqlite::Connection`）**：由 `LexiCodeApp` 独占持有，构造、查询、写入、列表刷新、导入导出、删除全部在 UI 线程执行。后台线程不持有 `Wordbook`，因此没有为 SQLite 连接加锁，也没有跨线程使用 `Connection`。代价是导入/导出大文件、删除等同步数据库操作会阻塞 UI 线程（当前数据规模下可接受）。
-- **`Speaker`**：内部为 `Arc<SpeechHandle>`（`SpeechHandle { current: Mutex<Option<Child>> }`），可 `Clone` 且共享当前子进程；只在 UI 线程调用 `speak` / `stop`。`speak` 在持锁期间 `kill` + `wait` 旧子进程、用 `CREATE_NO_WINDOW` 启动新进程并保存 `Child`；锁中毒时返回「朗读进程状态被污染」。`stop()` 已接入 UI 的「停止朗读」按钮（A-续5）；最后一个 `Speaker` 释放（应用退出）时 `SpeechHandle::drop` 会 `kill` + `wait` 当前子进程。
-- **`Settings`**：`Clone` 的普通结构体。`LexiCodeApp` 同时持有生效配置 `settings` 和设置页草稿 `draft`；`Settings::load()` 会把空白 `base_url`/`model` 回填默认值、把热键规范化（非法回退默认）。`save_settings` 会先修剪字段、补默认值、必要时切换热键（失败则中止保存），再把 `draft` 克隆给 `settings` 并用 `Settings::save()` 写盘；`Settings::save()` 写盘前用 `for_disk(env_api_key())` 生成副本，**等于当前 `DEEPSEEK_API_KEY` 的 `api_key` 会被清空**，用户手填的 Key 照常落盘（A-续6）。查询线程与连接测试线程各自获得 `self.settings.clone()` 快照，因此修改设置后必须保存（或点「保存并测试连接」）才会影响后续请求。`auto_save`、`thinking`、`pinned`、`fixed_size`、`hotkey` 随保存生效（`pinned` 顶栏按钮会立即写盘并同步 `draft`）。
-- **`egui::Context`**：每个后台线程持有 `cc.egui_ctx.clone()` / `ctx.clone()`，仅用于 `request_repaint()`，不访问 UI 数据；托盘模块把 `egui::Context` 存在 `APP_CTX`（`OnceLock`）里，也只用于 `request_repaint()`。
-- **`entries` / `filter`**：纯 UI 状态，只在 UI 线程修改，不共享。
-- **热键管理器**：在 `main` 中创建并交给 `LexiCodeApp` 持有（`hotkey_manager: Option<GlobalHotKeyManager>`）；运行期改键在 UI 线程对同一 manager 执行 `unregister`/`register`；`main` 不再自己长期持有它。热键监听线程从 `global_hotkey` 的全局事件接收端读取事件（该线程与 manager 的创建线程不同，`global-hotkey` 0.11 支持跨线程接收事件）。`HotkeyStartup` 携带启动时的 manager、已注册 spec、显示 label 与错误。
-- **`Tray` / `tray` 全局标志**：`Tray`（Windows 下仅一个 `HWND`）随 `LexiCodeApp` 留在 UI 线程；`SHOW_REQUESTED`/`QUIT_REQUESTED` 是模块级 `AtomicBool`，托盘窗口过程写、`logic()` 读；`APP_CTX` 是模块级 `OnceLock<egui::Context>`。这些是进程级单例（单实例由 `single_instance` 保证同一会话只一个进程，见 9.2 第 1 条）。
+- `WorkerMsg::Captured { outcome: Result<capture::Captured, String> }`
+- `WorkerMsg::Explained { term: String, style: AnswerStyle, text_mode: bool, outcome: Result<llm::Explanation, String> }`
+- `WorkerMsg::Pinged { outcome: Result<(), String> }`
 
-## 5. 数据层（SQLite、CSV、Anki、TXT）
+UI 线程在 `logic()`（`app.rs:2563`）里每帧调用 `poll_worker`（`app.rs:1130`）排空 `rx.try_recv()`：
 
-### 5.1 SQLite schema
+- `Captured`：`clean_captured` → 空提示；否则 `start_lookup(false)`；若来源为 `Clipboard` 且状态栏是“正在请求模型解释/翻译…”，改写成“没有取到选区，已沿用剪贴板内容「{lookup_term}」（正在请求模型处理…）”。
+- `Explained`：`pending=false`；过期校验；写结果/缓存/统计/生词本（见 §2.2 步骤 6）。
+- `Pinged`：`testing=false`；成功“连接成功：API Key、Base URL 与模型都可用”，失败“连接失败：{e}”。
 
-`Wordbook::from_conn` 每次打开数据库时执行以下 `execute_batch`（原文）：
+通道是 `std::sync::mpsc::channel::<WorkerMsg>()`（`app.rs:231`）。后台线程发送后调用 `ctx.request_repaint()`（`egui::Context` 的克隆），让 UI 线程即使空闲也尽快跑下一帧；`poll_worker` 只在 `update()` 中运行，因此**不能**把需要“窗口最小化时也执行”的动作只放在 `poll_worker` 里（热键取词因此移到了热键线程）。
+
+### 3.3 最小化/托盘隐藏时的行为
+
+- 隐藏到托盘（点关闭或 `--minimized`）：`hide_to_tray` 发 `ViewportCommand::Visible(false)` 并 `tray::trim_working_set()`；关闭请求在 `logic` 中被拦截（`CancelClose` + 隐藏），不退出进程。隐藏期间 egui 可能不再绘制。
+- 托盘“打开”：`SHOW_REQUEST_MESSAGE` 或左键点击 → 托盘窗口过程设置 `SHOW_REQUESTED` 并 `request_repaint`；`logic` 在下一帧 `take_show_request()` → `show_window`（`Visible(true)` + `Focus` + `restore_window_now()`）。
+- 托盘“退出”：设置 `QUIT_REQUESTED`；`logic` 中 `take_quit_request()` → `allow_close = true` + `Close`，随后 eframe 退出。直接关闭窗口时若无托盘则正常退出；有托盘则隐藏。
+- 热键取词：在热键线程完成取词，再 `Visible(true)` + `restore_window_now()`，所以隐藏/最小化状态下也能用；`WorkerMsg::Captured` 之后由 UI 线程（恢复后）处理。
+- 注意：`ui`（`app.rs:2593`）只负责布局与绘制；托盘/关闭/轮询都在 `logic`。`hotkey_prompt` 卡片仅在 `show_hotkey_prompt && current_hotkey.is_none()` 时画在顶栏下方。
+
+### 3.4 共享所有权与数据竞争边界
+
+| 状态 | 所有者/共享方式 | 说明 |
+| --- | --- | --- |
+| `Wordbook`（`rusqlite::Connection`） | 仅 UI 线程（`LexiCodeApp.wordbook`） | 不是 `Send/Sync` 共享；查询线程只拿 `settings.clone()` 做 HTTP；缓存/统计/生词本写入全部回到 `poll_worker`。日志/测试也只在各自线程内用连接。 |
+| `Settings` | UI 持有 `settings` + `draft`；后台线程收到 `settings.clone()` | 查询线程/热键线程不写设置；迁移/保存只在 UI 线程。`hotkey`/`theme`/`ui_language` 等变更在 `save_settings`/`apply_hotkey` 时同步回 `settings`。 |
+| `Speaker` | `Arc<SpeechHandle>`，`Clone` 共享 | `speak_lock` 串行化朗读；`state`/`playing_wav` 在 `Mutex`/`AtomicBool` 中；`SpeechHandle::drop` 在最后一个 clone 释放时停播并杀子进程。 |
+| `Tray` | UI 线程创建并持有；Win32 窗口过程在 UI 线程消息泵中运行 | 后台线程不直接调 Win32 窗口函数；跨线程只通过 `SHOW_REQUESTED`/`QUIT_REQUESTED` 原子 + `request_repaint`，或向托盘窗口 Post `SHOW_REQUEST_MESSAGE`。 |
+| `UIA_PROBE_IN_FLIGHT` | `static AtomicBool`（`capture.rs:98`） | 防并发叠加 UIA 探测；`ProbeSlot::drop`（含 panic）复位。 |
+| 热键/托盘唤醒 | `egui::Context` clone（`Send + Sync`） | `request_repaint`/`send_viewport_cmd` 可从后台线程调用。 |
+| 冲突白名单/进程快照 | UI 线程 | `find_running` 在 `refresh_conflict_processes`/`retry_hotkey` 中调用；`terminate` 只在用户确认后由 UI 线程调用。 |
+
+### 3.5 状态位与查询状态机
+
+`LexiCodeApp` 中与查询相关的字段（`app.rs:107–175`）：`input`、`result`、`result_term`、`in_book`、`pending`、`testing`、`style_sel`、`result_style`、`result_usage`、`result_cached`、`result_is_text`、`entries_loaded`、`stats_loaded`、`applied_pinned`、`applied_fixed_size`、`hotkey_error`、`show_hotkey_prompt`、`confirm_conflict_kill`、`allow_close`、`start_hidden` 等。
+
+```text
+                  ┌─────────────── start_lookup(force=false) ───────────────┐
+                  ▼                                                         │
+  [Idle / 有结果] ──(生词本或缓存命中)──► [展示结果, pending=false]          │
+        │                                                                   │
+        └─(未命中)─► pending=true ──► [查询中] ──Explained 成功──► [展示结果, pending=false]
+                                         │
+                                         └─Explained 失败──► [清空结果, pending=false, 错误状态]
+  约束：pending=true 时新的 start_lookup 在检查后直接拒绝（状态栏提示），但 input 已写入；
+        过期 Explained 用词条比对丢弃；Explained 在比对前先把 pending 置 false（见 §9.3）。
+```
+
+- `testing` 为真时“保存并测试连接”按钮禁用；`Pinged` 后复位。
+- `style_sel` 是查词页当前选择（默认取 `Settings.answer_style`），`result_style` 记录展示中结果的档位，用于用量行/重查；`result_cached` 标记缓存命中；`result_is_text` 标记整句结果。
+- `entries_loaded`/`stats_loaded` 是惰性刷新标记：生词本页首次显示时 `ensure_entries`，设置页显示查询与缓存时 `refresh_stats`；`auto_save`/删除/导入导出后置 `entries_loaded=false` 或直接 `reload_entries`。
+
+---
+
+## 4. 取词：UI Automation 优先 + Ctrl+C 回退
+
+### 4.1 UIA 路径（`src/uia.rs`）
+
+- `copy_selection`（`capture.rs:184`）把预算设为 `timeout.min(UIA_PROBE_TIMEOUT)`（`UIA_PROBE_TIMEOUT = 500ms`，`capture.rs:93`），通过 `probe_with_budget` 起独立 worker；worker 内 `uia::selection_text()`；结果再经 `sanitize_selection`，非空则直接返回 `Captured { text, source: Selection }`，不等待修饰键、不读写剪贴板、不发送 Ctrl+C。
+- 防卡死：`UIA_PROBE_IN_FLIGHT` 在探测开始时 CAS 置位；若上一次 provider 仍卡在 worker 中，本次直接 `None` 回退 Ctrl+C；worker 退出（正常/panic）时 `ProbeSlot::drop` 复位。`probe_with_budget` 用 `catch_unwind` 包住探测；`recv_timeout(budget)` 超时后不会杀 worker（线程可能滞留到 provider 返回）。
+- `uia::selection_text`（Windows）：`CoInitializeEx(COINIT_MULTITHREADED)`；若线程已是别的公寓模型（`RPC_E_CHANGED_MODE`）则继续但不 `CoUninitialize`；`ComGuard` 负责配对清理；`CoCreateInstance(CUIAutomation)` → `IUIAutomation`；`GetFocusedElement()`；`ControlViewWalker` 沿父级最多 `MAX_ANCESTOR_DEPTH = 6` 层（含焦点元素共最多 7 个元素）；对每个元素 `GetCurrentPatternAs(UIA_TextPatternId)` → 可选 `SupportedTextSelection() != None` → `GetSelection()` → 取 `GetElement(0)` → `GetText(-1)`（无长度上限，随后清洗）→ 遇到空文本继续向祖先找；`get_Length <= 0` 则视为无选区。
+- 非 Windows：`selection_text()` 恒返回 `None`，`copy_selection` 直接走 Ctrl+C 分支（该分支在非 Windows 由桩函数实现，见 `capture.rs` 的 `#[cfg(not(windows))]` 分支）。
+
+### 4.2 回退 Ctrl+C 路径（`src/capture.rs`）
+
+- `copy_selection_via_ctrl_c`（L199）：`wait_modifiers_released(800ms)`（轮询 `GetAsyncKeyState` 等 Ctrl/Alt/Shift/Win 松开）→ sleep 30ms → `read_clipboard_text()` 保存原文本（失败忽略，视为无原文本）→ 记录 `GetClipboardSequenceNumber()` → `send_ctrl_c()`（`SendInput` 4 个事件：Ctrl 下、C 下、C 上、Ctrl 上；返回 0 报“无法模拟 Ctrl+C（SendInput 被系统拒绝）”）→ 每 15ms 轮询序列号最多等 `timeout`（app 传 500ms）→ 若变化则再等最多 400ms 读剪贴板，否则最多 120ms（每 20ms 重试）→ `decide(previous, changed, text)`。
+- `decide`（L72）：仅当 `changed == true` 且读到了非空文本 → `Selection { text, restore }`；`restore` 仅在原剪贴板文本存在且非空时给出；`changed == false` 且读到文本 → `Clipboard { text }`（沿用旧剪贴板，不还原）；读不到文本 → `Empty { restore }`（若 `changed` 且原文本非空仍还原）。`copy_selection_via_ctrl_c` 在 `Selection`/`Empty` 时调用 `restore_clipboard`（只写纯文本；图片/富文本/文件列表无法还原），并返回 `Captured` 或“没有取到文本”错误。
+- 兜底读取 `read_clipboard_text`（L33）：`arboard::Clipboard::new().get_text()`；`ContentNotAvailable` 视为空串；其它错误“读取剪贴板失败：{e}”；打不开剪贴板“无法访问剪贴板：{e}”。
+- 手动入口“从剪贴板取词”（`LookupAction::PasteClipboard`）：`capture::read_clipboard_text()` → `clean_captured` → `start_lookup(false)`；空时提示“剪贴板里没有可查询的文本”（不经过 UIA/Ctrl+C，不改变剪贴板）。
+
+### 4.3 清洗、来源与文案
+
+- `uia::sanitize_selection(raw)`（`uia.rs:35`）：拒绝含非空白控制字符（保留 `\t`/`\n`/`\r` 等交由后续折叠）；`trim`；空 → `None`；`chars().count() > 2000` → `None`；CRLF/CR 归一后 `split('\n').count() > 2`（3 行及以上）→ `None`；内部空白/换行折叠为单个空格；空 → `None`。
+- `clean_captured`（`app.rs:2865`）：取第一个非空行、`normalize_term`、`MAX_TERM_CHARS = 200` 截断；空返回空串。注意 UIA 的 2000 字符/2 行清洗先于 `clean_captured`；Ctrl+C 读到文本后同样经 `clean_captured`（因此热键入口最终仍只查首行前 200 字符）。
+- 来源：`CaptureSource::Selection` 表示“从选区/剪贴板变化取到”；`Clipboard` 表示“没有选区，沿用旧剪贴板”；**不区分 UIA 与 Ctrl+C**。`poll_worker` 对 `Clipboard` 来源会改写状态栏提示（“没有取到选区，已沿用剪贴板内容…”）；`Selection` 正常走“已解释/已翻译”。
+- 错误文案：取不到文本“没有取到文本：请先在任意应用里选中一个词，再按热键”；清洗后为空“没有取到可查询的词条”；热键/窗口错误由热键线程或状态栏显示。`Max` 超时/权限失败均走上述回退或错误。
+
+### 4.4 超时预算
+
+| 阶段 | 预算 | 说明 |
+| --- | --- | --- |
+| UIA 探测总预算 | `min(500ms, copy_selection timeout)` = 500ms | 单次热键；超时/卡住则回退 Ctrl+C；卡住的 worker 占用 in-flight 标记，后续热键跳过 UIA 直到其返回 |
+| 修饰键释放等待 | 最多 800ms + 30ms | 避免 Ctrl+Alt+C |
+| 等剪贴板序列变化 | 500ms（15ms 轮询） | 未变化直接判定未复制到新内容 |
+| 序列变化后读取 | 最多 400ms（20ms 重试） | 等待剪贴板 owner 发布数据 |
+| 序列未变化时读取 | 最多 120ms（20ms 重试） | 用于识别旧剪贴板内容 |
+| 总失败路径 | 约 0.6–1.0s（UIA 失败后回退时另加最多 500ms + 等待修饰键时间） | 具体随修饰键释放与 UIA 探测耗时变化 |
+
+### 4.5 取词限制
+
+- 多选区只取 UIA 第一个 range；只读首行/首 200 字符（热键）；整句长文本请手动输入/粘贴到输入框。
+- 管理员窗口 / 安全桌面：UIA 与 `SendInput` 都受完整性级别限制，通常失败并回退/报错；无法可靠识别目标是否提权。
+- 终端无选区时 Ctrl+C 可能被终端当作中断信号（需按目标终端实测，见 `docs/uia-research.md`）；UIA 成功时不发 Ctrl+C，终端行为取决于 UIA 是否支持。
+- UIA 无逐应用能力缓存/自动降级记忆；每次热键都先尝试 UIA（若上次卡住的 provider 仍占用 in-flight 则跳过）。
+- 剪贴板还原只支持纯文本；不恢复图片/富文本/文件列表。剪贴板历史/云剪贴板仍可能记录被覆盖的 Ctrl+C 内容。
+
+---
+
+## 5. 数据层（SQLite）
+
+### 5.1 表结构（DDL 原文）
+
+`src/wordbook.rs:55–92`（`CREATE TABLE IF NOT EXISTS ...`；`words` 与 `lookup_cache`/`lookups` 均在同一 `execute_batch` 中）：
 
 ```sql
 CREATE TABLE IF NOT EXISTS words (
@@ -299,314 +249,379 @@ CREATE TABLE IF NOT EXISTS words (
     updated_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_words_updated ON words(updated_at DESC);
+CREATE TABLE IF NOT EXISTS lookup_cache (
+    term           TEXT NOT NULL,
+    style          TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    language       TEXT NOT NULL DEFAULT 'zh-CN',
+    prompt_version TEXT NOT NULL,
+    markdown       TEXT NOT NULL,
+    finish_reason  TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    last_used_at   TEXT NOT NULL,
+    hit_count      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (term, style, model, language, prompt_version)
+);
+CREATE TABLE IF NOT EXISTS lookups (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    term               TEXT NOT NULL,
+    style              TEXT NOT NULL,
+    model              TEXT NOT NULL,
+    prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+    completion_tokens  INTEGER NOT NULL DEFAULT 0,
+    cache_hit_tokens   INTEGER NOT NULL DEFAULT 0,
+    created_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 ```
 
-要点：
+说明：
 
-- `id`：`INTEGER PRIMARY KEY AUTOINCREMENT`，删除后不复用旧 id（SQLite AUTOINCREMENT 语义）。
-- `term`：非空、唯一，且列排序规则为 `COLLATE NOCASE`，因此 `term = ?1` 的等值查询与唯一约束均按大小写不敏感比较（SQLite 的 `NOCASE` 仅折叠 ASCII 大小写）。
-- `explanation`：非空默认空串；保存模型返回的 Markdown 原文。
-- `created_at` / `updated_at`：`TEXT NOT NULL`，写入 `chrono::Local::now().format("%Y-%m-%d %H:%M:%S")`（本地时间，无时区信息）。
-- 索引 `idx_words_updated ON words(updated_at DESC)` 服务 `list()` 的排序。
-- 当前没有 schema 版本表、迁移逻辑、WAL 或显式事务；`CREATE ... IF NOT EXISTS` 仅保证首次可用。后续若修改 schema 需自行加迁移（见第 8 节）。
+- 没有 `PRAGMA user_version`/迁移版本管理，也没有显式 `journal_mode`/`synchronous` 设置；`checkpoint()`（`wordbook.rs:255`）会在迁移前执行 `PRAGMA wal_checkpoint(TRUNCATE)` 以尽量把 WAL 改动并入主库文件（代码不显式切 WAL，但保留了对 WAL 场景的处理）。
+- `created_at`/`updated_at` 为本地时间字符串 `YYYY-MM-DD HH:MM:SS`（`now_string()`，`wordbook.rs:600`）；`lookups` 的“今日”按 `created_at` 前 10 位与当前日期字符串比较。
+- `words.term` 唯一性依赖 `COLLATE NOCASE`（SQLite 内置 NOCASE 仅对 ASCII 字母大小写不敏感；非 ASCII 不做大小写归一）。
 
-### 5.2 操作语义
+### 5.2 生词本操作语义
 
-| 方法 | SQL / 行为 | 说明 |
-| --- | --- | --- |
-| `open(path)` | `create_dir_all(parent)` 后 `Connection::open`，再执行 schema 初始化 | 目录不存在会自动创建；失败带上下文错误「无法创建目录 …」「无法打开生词本数据库 …」「初始化生词本数据表失败」。 |
-| `open_in_memory()` | `Connection::open_in_memory` + 同样 schema | 用于测试；应用在磁盘库打开失败时也回退到它。 |
-| `upsert(term, explanation)` | `INSERT ... VALUES (?1, ?2, ?3, ?3) ON CONFLICT(term) DO UPDATE SET explanation = excluded.explanation, updated_at = excluded.updated_at`，随后 `SELECT id FROM words WHERE term = ?1` 返回行 id | `term` 先 `trim`，为空报「词条不能为空」。插入时 `created_at` 与 `updated_at` 相同。冲突按 `term` 的 `NOCASE` 唯一约束触发：大小写不同的同一词条更新原行，**保留原 `term` 大小写与 `created_at`**，只替换 `explanation` 与 `updated_at`。 |
-| `find(term)` | `SELECT id, term, explanation, created_at, updated_at FROM words WHERE term = ?1`，配合 `.optional()` | `term` 先 `trim`；借助列的 `NOCASE` 规则大小写不敏感命中；无结果返回 `Ok(None)`。 |
-| `list()` | `SELECT ... FROM words ORDER BY updated_at DESC, id DESC` | 最近更新在前；时间戳相同则 id 大者在前。`updated_at` 字符串格式固定，字典序即时间序。 |
-| `delete(id)` | `DELETE FROM words WHERE id = ?1` | 按主键删除。 |
-| `delete_by_term(term)` | `DELETE FROM words WHERE term = ?1` | 返回受影响行数；`term` 先 `trim`；同样受 `NOCASE` 影响。 |
-| `count()` | `SELECT COUNT(*) FROM words` | 当前 UI 未直接使用，主要供测试与后续功能。 |
-| `export_csv(path)` | 写表头后按 `list()` 顺序写全部行，返回导出行数 | 详见 5.3。 |
-| `import_csv(path)` | 逐条导入并 `upsert`，返回导入行数 | 仅第 1 行判表头；本程序导出的 4 列行只取 `fields[1]` 作解释；其余行把第 2 列起的非空字段用 `\n` 拼接。详见 5.3。 |
-| `import_anki(path)` / `import_anki_str(text)` | 解析 tab 分隔文本并 `upsert`，返回导入行数 | 只跳过 6 种已知 Anki 元信息前缀，`#define`/`#include` 等其它 `#` 行按词条处理；`import_anki_str` 为 `pub`。详见 5.4。 |
-| `export_anki(path)` | 写 Anki 头部后按 `list()` 顺序写全部行，返回导出行数 | 详见 5.4。 |
-| `export_txt(path)` | 写 TXT 块格式（`=== 词条 ===` + 解释），返回导出行数 | 详见 5.5；不做时间戳保存；`term` 中的 `\t`/`\n`/`\r` 替换为空格。 |
-| `import_txt(path)` / `import_txt_str(text)` | 自动识别块格式 / TSV 行格式 / 纯词表并 `upsert`，返回导入行数 | 详见 5.5；`import_txt_str` 为 `pub`；UTF-8（容忍 BOM）、CRLF 兼容；空词条跳过；重复词条覆盖。 |
+- `upsert(term, explanation)`（`wordbook.rs:96`）：`term` 先 `trim`，空则错误“词条不能为空”；`INSERT ... ON CONFLICT(term) DO UPDATE SET explanation = excluded.explanation, updated_at = excluded.updated_at`——大小写不敏感命中（ASCII），更新解释与 `updated_at`，**保留原 `created_at`**；随后 `SELECT id` 返回行 id。`auto_save`、手动“加入生词本”、导入、重查后保存都走它。
+- `find(term)`：`WHERE term = ?1`（NOCASE 列，ASCII 不区分大小写）；返回 `WordEntry`（`id/term/explanation/created_at/updated_at`）。
+- `list()`：`ORDER BY updated_at DESC, id DESC`（最近更新在前，同秒按 id 倒序）。
+- `delete(id)` 按主键删；`delete_by_term(term)` 按词条删（返回影响行数）；`count()` 为 `words` 总数。
+- 生词本刷新：UI 在 `entries_loaded == false` 时 `ensure_entries`/`reload_entries` 读取全量到内存过滤（过滤只按 `term` 大小写不敏感子串，界面上排序沿用 `list()`）。
 
-### 5.3 CSV 格式
+### 5.3 查询缓存与查询统计
 
-- 导出（`export_csv`，UTF-8 CSV，`csv` crate 负责转义）：
-  - 表头固定为 `term,explanation,created_at,updated_at`；
-  - 之后每条记录一行（解释中的换行由 CSV 引号包裹，仍是单个字段）；
-  - 顺序为 `list()` 的 `updated_at DESC, id DESC`。
-- 导入（`import_csv`，`wordbook.rs:147-180`）：
-  - `ReaderBuilder::new().has_headers(false).flexible(true)`：不按表头跳过，允许各行字段数不同；
-  - 每行字段先 `trim`；**第一列作为 `term`**，为空则跳过；
-  - **表头只认第一行**：仅当 `line == 0` 且首列（忽略 ASCII 大小写）为 `term`、`word`、`单词` 或 `词条` 时跳过（`is_header_row`，`wordbook.rs:300-307`）；后面数据行中即使首列是 `word`/`term` 也照常导入；
-  - **本程序导出的 4 列行**：若一行至少 4 列且第 3、4 列都能按 `%Y-%m-%d %H:%M:%S` 解析为时间戳（`is_own_export_row` / `is_timestamp`，`wordbook.rs:309-315`），说明它是本程序 `export_csv` 的输出，**只取 `fields[1]` 作为解释**，不把 `created_at`/`updated_at` 拼进去，因此导出再导入解释保持原样；
-  - **其它行**（如 `word,meaning` 两列列表或手动整理的多列 CSV）：把第 2 列起的非空字段用换行 `\n` 拼接成 `explanation`；
-  - 每行调用 `upsert`，已存在词条会被更新（后出现的行覆盖先出现的）；返回成功导入的行数（跳过的不计）。
-  - 已知边界：外部 CSV 若恰好 4 列且后两列长得像时间戳，会被误判为本程序导出、丢弃后两列；非本程序导出但含 4 列及以上的行会把所有后续列拼进解释；导入无事务，中途失败时已导入的行保留（见 9.2 第 8 条）。
+- `cache_get(term, style, model, language, prompt_version)`（L169）：查 `lookup_cache` 主键；命中则 `UPDATE hit_count = hit_count + 1, last_used_at = now` 并返回 `CachedAnswer { markdown, finish_reason }`；未命中 `None`。
+- `cache_put(...)`（L205）：同主键 UPSERT，`created_at`/`last_used_at` 都写当前时间、`hit_count = 0`；**调用方保证不写 `finish_reason == "length"` 的结果**（`poll_worker` 中判断）。
+- `cache_count()` 返回条数；`cache_clear()` 清空 `lookup_cache` 并返回删除条数（不动 `words`/`lookups`）；`checkpoint()` 供迁移前调用。
+- `record_lookup(term, style, model, prompt_tokens, completion_tokens, cache_hit_tokens)`（L263）：成功查询记一行；词条 `style` 为 `compact`/`detailed`，文本模式为 `text`；缓存命中写 0 token；失败查询不记。`poll_worker` 对 `record_lookup` 的错误忽略（不阻断结果展示）。
+- `lookup_stats()`（L290）返回 `{ total_queries, total_output_tokens, today_queries, today_output_tokens }`；`today_*` 用 `substr(created_at,1,10) = 今天`；`total_output_tokens` 只统计 `completion_tokens`，`cache_hit_tokens` 仅入库不在统计接口返回。设置页显示“查询：今日 N 次 / 累计 N 次；输出 token：今日 N / 累计 N”，以及“查询缓存：N 条”。
+- 写库时机：`poll_worker` 在 `Explained` 成功后 `record_lookup`，随后在非文本且非 `length` 时 `cache_put`；缓存命中分支 `record_lookup(..., 0,0,0)`；`cache_clear` 由设置页按钮触发。`lookups` 没有清理/归档入口。
 
-### 5.4 Anki 文本格式
+### 5.4 CSV 导入导出
 
-- 导出（`export_anki`，Anki「纯文本笔记」风格，`wordbook.rs:216-231`）：
-  - 固定头部三行：
-    ```text
-    #separator:tab
-    #html:true
-    #columns:Word	Explanation
-    ```
-    其中 `#columns` 行里 `Word` 与 `Explanation` 之间是一个制表符（`\t`）。
-  - 每条记录：`{term}\t{explanation}`；`term` 中的 `\t`/`\n`/`\r` 替换为空格（A-续7，`wordbook.rs:227`），解释里的制表符替换为空格、换行 `\n` 替换为 `<br>`；其余内容不转义。
-- 导入（`import_anki` / `import_anki_str`）：
-  - 逐行处理；`trim()` 后为空的行跳过；
-  - **只跳过已知的 Anki 元信息行**：`is_anki_header`（`wordbook.rs:318-330`）把行 `trim_start()` 并转小写后，若以 `#separator:`、`#html:`、`#columns:`、`#notetype:`、`#deck:`、`#tags:` 开头则跳过；`#define`、`#include` 等其它 `#` 词条照常导入；
-  - 每行用 `splitn(2, '\t')` 拆成 `term` 与解释两部分；`term` 去首尾空白后为空则跳过；
-  - 解释中的 `<br>`、`<br/>`、`<br />` 替换为换行 `\n`，再 `trim`；
-  - 每行 `upsert`，返回导入行数。
-  - 已知边界：解释中的字面 `<br>` 会被当成换行；其它 HTML 标签不解析；普通注释 `# note` 也会被当作词条导入（见 9.2 第 9 条）。
+- 导出（`export_csv`，L313）：UTF-8 CSV，表头固定 `term,explanation,created_at,updated_at`；按 `list()` 顺序（`updated_at DESC, id DESC`）写全部行；返回条数；写入失败“无法写入 {path}”。
+- 导入（`import_csv`，L333）：`csv::ReaderBuilder::new().has_headers(false).flexible(true)`；每行字段先 `trim`；首列为空跳过；`is_header_row(line, &fields)`：**只对第一行（`line == 0`）**，且首列（小写后）为 `term`/`word`/`单词`/`词条` 时跳过，避免把数据行里的 `word`/`term` 词条误当表头。解释列规则：
+  - 若 `is_own_export_row(fields)`（`fields.len() >= 4` 且 `fields[2]`、`fields[3]` 都能按 `%Y-%m-%d %H:%M:%S` 解析为时间戳）→ 只取 `fields[1]` 作为解释（不把时间戳拼进解释）；本程序导出的 CSV 由此无损往返。
+  - 否则跳过空字段，把 `fields[1..]` 用 `\n` 拼接作为解释（兼容 `word,meaning` 列表或多列说明）。
+  - 每行 `upsert`（大小写不敏感更新已有词条）；返回导入行数；解析失败“第 N 行解析失败”；没有导入事务，中途失败会留下已导入行。
+- 已知边界：外部 CSV 若恰好 4 列以上且第 3/4 列长得像 `YYYY-MM-DD HH:MM:SS` 时间戳，会被误判为“本程序导出”而丢弃第 3 列以后内容；外部 3–4 列、第 3/4 列不是时间戳的文件会把所有非空列拼进解释（含时间列）；表头只在第一行识别。
 
-### 5.5 TXT 格式（D-续4，2026-12-19 23:48 加入）
+### 5.5 Anki 文本导入导出
 
-面向「可读、可手改、能重新导入」的生词本纯文本格式，自动识别三种内容（按文件内容判断，不靠扩展名）：
+- 导出（`export_anki`，L402）：三行文件头 `#separator:tab`、`#html:true`、`#columns:Word\tExplanation`；之后每行 `term<TAB>explanation`；`explanation` 中 `\t` → 空格、`\n` → `<br>`；`term` 中 `\t`/`\n`/`\r` → 空格（A-续7）；按 `list()` 顺序；返回条数。
+- 导入（`import_anki`/`import_anki_str`，L371/L377）：逐行；空行与 `is_anki_header(line)` 跳过——仅识别已知的 6 个前缀（`#separator:`、`#html:`、`#columns:`、`#notetype:`、`#deck:`、`#tags:`，`trim_start` 后 ASCII 小写比较）；**其它以 `#` 开头的行当词条处理**（保留 `#define`、`#include` 等）；按第一个 `\t` 分成 term 与 explanation（`splitn(2, '\t')`），explanation 中 `<br>`、`<br/>`、`<br />` 替换为换行并 `trim`；其余 HTML 标签不解析；`upsert` 入库；返回导入行数。
+- 已知边界：`<br>` 的替换是字面量，解释里原本写 `<br>` 的文本往返会变成换行；export 不转义字面 `<br>`；导入不处理 `<br >` 等其它写法；`#` 开头的词条若恰好匹配 6 个元信息前缀会被跳过；无导入事务。
 
-- **统一预处理**：`import_txt_str` 先去掉开头的 UTF-8 BOM（`\u{feff}`），按 `lines()` 切行并去掉行尾 `\r`。若**至少有一行** `trim` 后匹配块标记 `^=== .+ ===$`（`txt_block_term`，`wordbook.rs:332-339`：`trim` 后以 `=== ` 开头、` ===` 结尾，中间 `trim` 后非空）→ 按**块格式**解析；否则按**行格式**解析（`parse_txt_rows`，`wordbook.rs:346-356`）。
-- **块格式（本程序导出的 TXT，可往返）**（`parse_txt_blocks` / `join_txt_block_body`，`wordbook.rs:358-390`）：
-  - `=== 词条 ===` 单独一行开始一个词条；第一个块之前的行忽略（文件头注释）；之后直到下一个块标记或文件末尾的所有行都是解释；
-  - 解释首尾空行忽略、内部空行保留；每行若以 `\` 开头则去掉一个 `\`（`join_txt_block_body`，用于还原导出时对 `\` 开头行与 `=== ... ===` 样行的转义）；
-  - 每块 `upsert`，`term` 为 `===` 中间 trim 后的文本。
-- **TSV 行格式**（兼容用户桌面 `wordbook.txt` 的 `词条\t\t释义`）（`parse_txt_lines`，`wordbook.rs:392-412`）：
-  - 每行 `trim` 后为空或行首为 `# `（`#` 后跟空格，`is_txt_comment`，`wordbook.rs:342-344`）则跳过；`#define`、`#include` 这类无空格的 `#` 词条照常保留；
-  - 用 `split_once('\t')`：左边 `trim` 为词条；右边先 `trim_start_matches('\t')` 再去首尾空白作为解释（保留解释内部的 `\t` 与空格）；没有 `\t` 的行整行作为词条、解释为空；空词条跳过；
-  - 例：`remove\t\t移除  动词: 删除; …` → 词条 `remove`、解释 `移除  动词: 删除; …`；`getUserById\t根据 ID 查询用户` → 词条 `getUserById`、解释 `根据 ID 查询用户`。
-- **纯词表**：没有块标记也没有 `\t` 时，每行 `trim` 后作为词条、解释为空字符串；空行与 `# ` 注释跳过。混合文件按行格式处理：有 tab 的行按 TSV 拆，没有 tab 的行整行当词条。
-- **导出**（`export_txt`，`wordbook.rs:238-266`）：
-  - 文件头两行固定为：
-    ```text
-    # LexiCode 生词本 TXT v1
-    # 格式：每个词条以「=== 词条 ===」开头，其后到下一个标记之前是解释（Markdown），可直接编辑后再导入。
-    ```
-  - 顺序同 `list()`（`updated_at DESC, id DESC`）；每个词条：`=== {term} ===` 一行，下面紧跟解释原文（`trim` 后；内部行保留；空解释则没有正文行），词条之间空一行；
-  - `term` 中的 `\t`/`\n`/`\r` 替换为空格（`wordbook.rs:249`）；解释里若某行以 `\` 开头或 `trim` 后匹配块标记，则行首加一个 `\`（`wordbook.rs:255-260`）；行尾 LF、UTF-8 无 BOM；返回条数。
-  - TXT 不保存 `created_at`/`updated_at`；重新导入会刷新 `updated_at`。
-- 已知边界：整份文件只要出现一行块标记就按块格式解析，若 TSV/纯词表文件里恰好有匹配 `^=== .+ ===$` 的解释行，会被误判为块格式（之前的内容被忽略）；块格式首尾空行被裁剪；外部块格式中以 `\` 开头的行会丢失一个 `\`；仅识别精确的 `# ` 注释（`#` 单独一行或 `#\t` 不算）；导入无事务（见 9.2 第 9 条）。
+### 5.6 TXT 导入导出（D-续4）
 
-### 5.6 存储位置与降级
+- 导出（`export_txt`，L424）：UTF-8 文本；开头两行注释：`# LexiCode 生词本 TXT v1` 与格式说明；每个词条先写 `=== {term} ===`（term 中 `\t`/`\n`/`\r` → 空格），随后写解释（`trim` 后按行）；块内以 `\` 开头的行、以及“看起来像 `=== 词条 ===` 标记”的行前统一加一个 `\` 转义；每个词条后空一行；返回条数。可读可编辑，也能无损往返。
+- 导入（`import_txt`/`import_txt_str`，L457/L463）：去掉可选 BOM（`\u{feff}`）；`parse_txt_rows` 自动判断：若内容中（块外）存在“块标记行”`=== term ===` 则按块格式解析，否则按逐行 TSV/纯词表。块格式：`parse_txt_blocks` 跳过首块前内容；块内每行去掉一个前导 `\`，去掉首尾空行后以 `\n` 拼接为解释（保留 Markdown 与空行）；TSV/纯词表：跳过空行与以 `# ` 开头的注释行；`split_once('\t')`：term 为第一列 `trim`，解释为剩余部分去掉前导 `\t` 后 `trim`；没有 tab 的整行作 term、解释为空（兼容“每行一个词”的词表与桌面 `wordbook.txt` 的 `词条\t\t释义`）；逐条 `upsert`；返回条数。
+- 已知边界：无 tab 的行不能表达多行解释（多行请用块格式）；导出不保留解释首尾空白（`trim`）；纯词表导入的占位词条解释为空，不会命生词本命中（见 §2.4）；导出时 term 的 tab/换行被替换为空格。
 
-- 数据库路径：`settings::wordbook_path()` → `app_data_dir().join("wordbook.db")`。
-- 默认 Windows 位置：`%APPDATA%\LexiCode\wordbook.db`；回退规则见 6.3。
-- 打开失败（权限、磁盘、路径异常等）时，`LexiCodeApp::new` 捕获错误并回退内存库，状态栏提示「无法打开生词本（{path}），本次会话使用临时内存库：{e}」。内存库功能可用，但退出即丢失。
-- 托盘/隐藏/自启不改变数据路径；`settings.json` 与 `wordbook.db` 仍固定在 `app_data_dir()` 下（数据目录可改 D-续1 尚未实现，见第 8 节）。
+### 5.7 数据层限制
 
-## 6. 启动与配置
+- 无 schema 版本/迁移脚本；未来改表需自行加 `ALTER TABLE`/版本迁移。
+- 无 WAL/同步级别配置；迁移前只做一次 `wal_checkpoint(TRUNCATE)`。
+- 单连接且只在 UI 线程使用；导入/导出/统计/迁移均在 UI 线程同步执行，数据量大时可能短暂卡顿。
+- 时间戳只有秒级精度且为本地时间字符串；`updated_at` 相同的词条按 `id DESC` 排序；跨时区/夏令时或改系统时间会影响“今日”统计与排序语义。
+- 导入无事务、无去重（按 term NOCASE 覆盖更新）；失败可能留下部分导入；导出失败只返回错误，不产生半成品之外的清理。
+- `COLLATE NOCASE` 仅 ASCII；`"Café"`/`"café"` 等非 ASCII 视为不同词条。
 
-### 6.1 启动流程
+---
 
-1. `main` 开头单实例检查：`single_instance::acquire()`；`Ok(Some(guard))` 把 guard 活到 `main` 结束；`Ok(None)` → `activate_existing()` → `return Ok(())`（不读设置/不建窗口/不注册热键/不建托盘）；`Err(e)` 打印后继续启动。
-2. `main`：`Settings::load()`；识别 `--minimized`；解析热键（`normalize_hotkey(...).unwrap_or_default()`）；创建 `GlobalHotKeyManager`（失败记 `None`，不退出）；尝试注册热键（失败把中文错误放进 `HotkeyStartup.error`，不退出）；组装 `HotkeyStartup`。
-3. `eframe::run_native` 用 `ViewportBuilder` 设置尺寸/最小值/标题/图标/初始置顶/固定大小/可见性（`with_visible(!start_hidden)`），创建 `LexiCodeApp`。
-4. `LexiCodeApp::new`：加载设置、打开数据库（失败回退内存库）、初始化状态栏（数据库错误优先，其次热键错误）、建立 channel、创建托盘（失败则 `tray = None` 且忽略 `--minimized`）、无条件启动热键监听线程、初始化 `applied_pinned` / `applied_fixed_size` 与热键状态、`ensure_entries()`。
-5. 首帧 `logic()`：若 `start_hidden` 为真，`hide_to_tray(ctx)` 隐藏到托盘（`Visible(false)` + `EmptyWorkingSet`），之后窗口只驻留托盘。
-6. 窗口默认显示查词页签；状态栏显示启动阶段产生的错误（数据库回退、热键初始化/注册失败等）；若数据库回退与热键失败同时发生，只显示数据库错误（`app.rs:166-170` 仅在 `status.text` 为空时写入热键提示）；状态栏右侧显示当前热键（未生效时带「（未生效）」）。
+## 6. 启动、设置与数据目录
 
-### 6.2 `settings.json` 字段与默认值
+### 6.1 启动流程（细节）
 
-文件位置：`%APPDATA%\LexiCode\settings.json`（`settings::settings_path()`，由 `app_data_dir()` 决定）。`Settings` 结构体带 `#[serde(default)]`，缺失字段按 `Default` 补齐：
+1. `single_instance::acquire()`：`CreateMutexW` 命名互斥量 `Local\LexiCode.SingleInstance`；`Ok(Some(guard))` 持有本进程；`Ok(None)` 说明已有实例 → `activate_existing()`（最多等 5s，优先 Post 托盘窗口 `SHOW_REQUEST_MESSAGE`，兜底按标题 `LexiCode` 找窗恢复并置前）→ `return`；`Err` 时 `eprintln` 后继续启动（不因互斥量失败阻止使用）。
+2. `Settings::load()`。
+3. 解析 `--minimized`；读取/规范化热键；创建热键管理器并注册（失败记录到 `HotkeyStartup.error`，不退出）。
+4. 构造 viewport（560×720，最小 460×560，`LexiCode`，图标，置顶/固定大小，`with_visible(!start_hidden)`，居中）并 `run_native`。
+5. `LexiCodeApp::new`（见 §2.1 第 6 步）打开数据层、托盘、热键监听线程。
+6. 启动后：`logic` 每帧处理 `poll_worker`、`sync_theme`、托盘/关闭；首次 `start_hidden` 为真则在首帧 `hide_to_tray`。
 
-| 字段 | 默认值 | 设置页控件 | 说明 |
+### 6.2 设置字段与默认值（18 项）
+
+`Settings`（`settings.rs:77–110`），`#[serde(default)]`（缺字段用默认值，旧 `settings.json` 兼容）：
+
+| 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `api_key` | `""` | 单行输入框，默认掩码；「显示」复选框可切换明文 | 保存时 `trim`；请求中以 `Authorization: Bearer <api_key>` 发送。仅保存在本机 `settings.json`。兜底来的环境变量 Key 在保存时被清空（见 4.4、9.2 第 13 条）。 |
-| `base_url` | `https://api.deepseek.com`（`DEFAULT_BASE_URL`） | 单行输入框 | 保存时 `trim`，为空则回填默认值；请求地址由 `endpoint()` 拼接。 |
-| `model` | `deepseek-flash`（`DEFAULT_MODEL`） | 单行输入框 | 保存时 `trim`，为空则回填默认值；请求体 `"model"` 使用 `settings.model.trim()`。 |
-| `max_tokens` | `1200` | Slider，范围 `200..=4000` | 请求体 `"max_tokens"`；`ping()` 固定用 1，不受此值影响。 |
-| `temperature` | `0.2` | Slider，范围 `0.0..=1.5`，两位小数 | 请求体 `"temperature"`。 |
-| `auto_save` | `false` | 复选框「解释成功后自动保存」 | 为真时，每次 LLM 解释成功后在 UI 线程 `upsert` 入库。 |
-| `thinking` | `false`（关闭） | 复选框「开启深度思考」+ 灰色提示「仅对 DeepSeek 官方接口生效；查词建议保持关闭」 | 仅 DeepSeek 官方接口的请求体附加 `"thinking": {"type": "enabled" 或 "disabled"}`（本字段为真时 `enabled`，否则 `disabled`）；非官方端点不发送该字段，开关不生效。`ping` 同样遵循。开启后模型耗时/token 消耗可能明显增加，仍受 120 秒超时与 `max_tokens` 限制。 |
-| `pinned` | `false` | 顶栏「置顶 / 已置顶」按钮 + 设置页「窗口」行复选框「置顶窗口（始终显示在最前）」 | 顶栏按钮切换后立即写盘并同步 `draft`；设置页保存也生效。启动时由 `main` 写入 `ViewportBuilder::with_window_level`，运行期由 `apply_window_prefs` 发 `WindowLevel` 指令 + `sync_window_frame` 兜底。 |
-| `fixed_size` | `false` | 设置页「窗口」行复选框「固定窗口大小（不可拖动边框）」 | 启动时 `with_resizable(!fixed_size)` / `with_maximize_button(!fixed_size)`；运行期 `apply_window_prefs` 发 `Resizable(false)` + `EnableButtons { maximize: false }`，再每帧 `sync_window_frame` 改 Win32 样式位兜底。 |
-| `hotkey` | `"Ctrl+Alt+D"`（`hotkey::DEFAULT_HOTKEY`） | 设置页「数据与热键」输入框 + 「应用」按钮 + 「当前生效：X」 | `load()` 规范化，非法/空回退默认；「应用」校验 → 切换 → 成功才写盘；失败保留旧键并报错；「保存设置」时若输入框有未应用的合法改动会顺手应用，失败则整个设置不保存。仅支持修饰键 + A–Z/0–9/F1–F12。 |
-| `start_with_windows` | `false` | 设置页「启动」行复选框「开机自动启动（静默到托盘）」 | 保存设置成功后调用 `autostart::sync` 写/删 `HKCU\...\Run` 的 `LexiCode` 值（`"<exe>" --minimized`）；失败只在状态栏追加提示。配合 `main` 的 `--minimized` 与托盘隐藏启动。 |
+| `api_key` | String | `""`（运行时可由 `DEEPSEEK_API_KEY` 兜底） | 保存时 `for_disk` 会把“等于当前环境变量”的 Key 清空（A-续6）。 |
+| `base_url` | String | `https://api.deepseek.com` | 空/空白回填默认；`endpoint()` 拼 `/chat/completions`。 |
+| `model` | String | `deepseek-flash` | 空/空白回填默认。 |
+| `max_tokens` | u32 | `800` | 设置页滑杆 200–4000；简洁词条实际 `clamp(1, 600)`；详解/文本用设置值。 |
+| `temperature` | f32 | `0.2` | 设置页滑杆 0.0–1.5。 |
+| `auto_save` | bool | `false` | 非文本解释成功后自动 `upsert` 生词本。 |
+| `thinking` | bool | `false` | 仅对 DeepSeek 官方接口发 `thinking`（见 `llm.rs`）。 |
+| `pinned` | bool | `false` | 窗口置顶。 |
+| `fixed_size` | bool | `false` | 固定窗口大小（禁缩放/最大化）。 |
+| `hotkey` | String | `Ctrl+Alt+D` | `load()` 规范化；非法回退默认。 |
+| `start_with_windows` | bool | `false` | 保存设置时 `autostart::sync` 写/删 HKCU Run 项。 |
+| `answer_style` | AnswerStyle | `Compact` | `compact`/`detailed`；非 `detailed` 回退 `compact`。 |
+| `explain_language` | String | `zh-CN` | 8 种之一，非法回退 `zh-CN`。 |
+| `data_dir` | String | `""` | 空 = 默认 `%APPDATA%\LexiCode`；非空必须是绝对路径。 |
+| `tts_cache` | bool | `true` | 朗读 WAV 缓存开关。 |
+| `conflict_processes` | Vec\<String\> | `[]` | 热键冲突白名单；空 = 绝不结束任何进程。 |
+| `theme` | String | `auto` | `auto`/`light`/`dark`；非法回退 `auto`。 |
+| `ui_language` | String | `zh-CN` | `zh-CN`/`en-US`；非法回退 `zh-CN`。 |
 
-`settings.json` 完整示例（字段顺序与 `Settings` 定义一致，由 `Settings::save()` 以 `serde_json::to_string_pretty` 写出）：
+默认值也可从 `Settings::default()` 读出；`Settings::load()` 在 `serde` 之后还会做额外规范化：空 `base_url`/`model` 回填、`explain_language` 白名单、`data_dir` trim、`conflict_processes` trim/去空、`theme`/`ui_language`/`hotkey` 非法回退；`api_key` 为空时读 `env_api_key()` 兜底。
 
-```json
-{
-  "api_key": "",
-  "base_url": "https://api.deepseek.com",
-  "model": "deepseek-flash",
-  "max_tokens": 1200,
-  "temperature": 0.2,
-  "auto_save": false,
-  "thinking": false,
-  "pinned": false,
-  "fixed_size": false,
-  "hotkey": "Ctrl+Alt+D",
-  "start_with_windows": false
-}
-```
+### 6.3 `Settings` 读写与 Key 处理
 
-其中 `api_key` 仅为占位空串，不要提交真实 Key；缺失字段按 `Default` 补齐，未知字段在反序列化时被忽略（见 `tests/settings_integration.rs`）。
+- 文件位置：`settings_path()` = `%APPDATA%\LexiCode\settings.json`（固定，不随 `data_dir` 迁移/变化）；`app_data_dir()` 依次尝试 `APPDATA` → `USERPROFILE`/`HOME` 下 `.lexicode` → 当前目录 `.lexicode`。
+- `load()`（L138）：读文件；不存在/解析失败 → `Settings::default()`；解析后做上述规范化；Key 为空时用环境变量兜底（`DEEPSEEK_API_KEY`，trim 且滤空）。
+- `save()`（L196）：`create_dir_all` 目录；序列化 `for_disk(env_api_key())` 的 pretty JSON；写盘失败返回错误（状态栏“保存设置失败：…”）；不写日志/不上传。
+- `for_disk(env_key)`（L210）：`api_key` trim 后若等于当前环境变量值则清空，其余字段照抄——因此环境变量兜底的 Key 不会在“保存设置”时落盘；用户手填的 Key 正常保存。若用户手填的 Key 恰好等于环境变量值，也会被视为兜底而不落盘（按值比较，不区分来源）。
+- `has_api_key()`：`api_key` trim 非空；`env_api_key()`：读环境变量并 trim 滤空。
+- 设置页在 Key 来自环境变量时显示提示：“当前 API Key 来自环境变量 DEEPSEEK_API_KEY：只在本次运行使用，保存设置时不会写进 settings.json。”
+- `endpoint()`（L225）：`base_url.trim().trim_end_matches('/')`；若已以 `/chat/completions` 结尾则原样使用，否则追加 `/chat/completions`。例如 `https://api.deepseek.com` → `https://api.deepseek.com/chat/completions`。
+- 保存行为（`app.rs:450`）：trim `api_key`/`base_url`/`model`，空回填默认；`theme`/`ui_language`/`explain_language` 逐项校验，非法直接报错不保存；`conflict_processes = normalize_process_names(conflict_text)`；`data_dir` trim 后 `resolve_data_dir(&draft)` 校验，非法直接报错；若热键输入与当前不同先 `switch_hotkey`，失败则“其它设置未保存”并返回；`data_dir` 改变则 `migrate_data_dir(target)`，失败直接返回；以上成功后才 `self.settings = draft.clone()` 并写盘；成功时立即应用主题/界面语言，`autostart::sync(start_with_windows)`，追加数据目录/开机启动提示；若 `current_hotkey.is_none()` 则显示热键提示卡；状态栏显示“设置已保存到 {settings_path}…”。
+- “恢复默认”（设置页）只把 `draft = Settings::default()`，不自动保存；“保存并测试连接”先 `save_settings` 再 `test_connection`（`llm::ping`）。
+- 注意：`save_settings` 里的迁移、写盘、注册表同步都是 UI 线程同步操作；失败点前的步骤可能已生效（例如热键切换、迁移成功但写盘失败），状态栏会给出对应错误。
 
-- `Settings::load()`（`settings.rs:51-80`）：读取并解析 `settings_path()`；读取或解析失败则用 `Settings::default()`。解析成功后：把空白 `base_url`/`model` 回填默认值（`60-65`）；`normalize_hotkey` 成功则写回规范显示文本、失败回退 `DEFAULT_HOTKEY`（`69-72`）；若 `api_key.trim()` 为空，尝试读取 `DEEPSEEK_API_KEY`（`env_api_key()`，trim + 滤空），非空则填入内存中的 `settings.api_key`（`74-78`）。`base_url`、`model` 没有环境变量兜底。
-- `Settings::save()`（`settings.rs:82-90`）：`create_dir_all(parent)` 后，写盘内容为 `self.for_disk(env_api_key().as_deref())` 的 pretty JSON；`for_disk`（`96-105`）只在 `api_key.trim()` 等于当前环境变量值（且环境变量非空）时清空该 Key，其它字段原样保留。
-- 设置页环境变量提示：当 `settings.api_key` 等于当前 `DEEPSEEK_API_KEY` 时，设置页显示「当前 API Key 来自环境变量 DEEPSEEK_API_KEY：只在本次运行使用，保存设置时不会写进 settings.json。」（这是 A-续6 的 UI 提示）。
-- `endpoint()`（`settings.rs:111-118`）：对 `base_url` 做 `trim().trim_end_matches('/')`；若结果以 `/chat/completions` 结尾则原样使用，否则追加 `/chat/completions`。所以既支持填 `https://api.deepseek.com`，也支持填完整 endpoint（含或不含末尾 `/`）。
-- 设置页按钮：
-  - 「保存设置」：`save_settings()`；会修剪/补默认值、必要时应用热键改动、写盘并同步开机自启；
-  - 「恢复默认」：把 `draft` 重置为 `Settings::default()`，只改草稿，不自动保存；
-  - 「保存并测试连接」：先 `save_settings()`（若热键非法/切换失败则不保存），再 `test_connection(ctx)` 启动线程调用 `llm::ping(&settings)`；
-  - 设置页「数据与热键」区显示当前热键、`settings.json` 路径与 `wordbook.db` 路径、环境变量 Key 提示。
-- 设置页表单依次为：API Key（含「显示」复选框与来源提示）、Base URL、模型、max_tokens Slider、temperature Slider、自动加入生词本复选框、思考模式（复选框「开启深度思考」+ 灰色提示）、「窗口」行（置顶、固定大小两个复选框）、「启动」行（开机自动启动复选框）及热键/路径/说明；`draft.thinking`、`pinned`、`fixed_size`、`hotkey`、`start_with_windows` 随 `save_settings` 写入。
-- 顶栏「置顶 / 已置顶」按钮：`toggle_pinned` 立即切换 `settings.pinned` 与 `draft.pinned` 并调用 `Settings::save()`；保存成功给出「已置顶窗口：始终显示在其他窗口之上」/「已取消置顶」。
-- 切到设置页签时会把 `draft` 重置为当前 `settings` 的克隆；未保存的草稿在切换页签后可能丢失。
-- 兼容性：旧 `settings.json` 缺 `thinking`/`pinned`/`fixed_size`/`hotkey`/`start_with_windows` 均走默认值（`tests/settings_integration.rs` 与 `tests/regression_integration.rs` 覆盖）；手改配置删空 `base_url`/`model` 或写非法热键会在 `load()` 时回退，不会导致 `endpoint()` 拼出相对地址或启动失败。
+### 6.4 数据目录解析与迁移（D-续1）
 
-### 6.3 数据路径回退逻辑
+- 解析 `resolve_data_dir(&Settings)`（`settings.rs:260`）优先级：
+  1. 环境变量 `LEXICODE_DATA_DIR`：非空时优先；必须是绝对路径，否则 `Err("环境变量 LEXICODE_DATA_DIR 必须是绝对路径（当前为 `…`）")`（不再回退到其它来源，防止误写相对/未知目录）。
+  2. `settings.data_dir`：非空时使用；必须是绝对路径，否则 `Err("数据目录必须是绝对路径（当前为 `…`），请到「设置」里改回默认或选择有效目录")`。
+  3. 默认 `app_data_dir()`；`source` 分别为 `env`/`setting`/`default`。
+- `data_dir_or_default(&Settings)`：运行入口（生词本/音频缓存/展示）用，解析失败时回退默认目录；设置页用 `resolve_data_dir` 显示错误。`data_dir_error` 可用于取错误文本。`settings.json` 始终在 `%APPDATA%\LexiCode`；`wordbook.db` 与 `audio/` 位于数据目录。
+- 迁移 `migrate_data_dir(target)`（`app.rs:600`），在 `save_settings` 中、写盘/赋值前执行：
+  1. 目标与当前数据目录相同 → 不迁移。
+  2. `create_dir_all(target)`，写探针文件 `.lexicode-write-test-{pid}` 验证可写（失败返回错误）。
+  3. 若目标已有 `wordbook.db` → 不覆盖、不合并，直接沿用目标现有生词本（迁移结果 `ExistingTarget`）。
+  4. 否则若当前有 `wordbook.db`：`wordbook.checkpoint()` → 复制 `wordbook.db`，尽力复制 `-wal`/`-shm` 与 `audio/` 目录（音频复制失败不阻断）；再打开目标数据库。
+  5. 打开目标成功 → 替换 `self.wordbook`，`entries_loaded=false`、`ensure_entries`、`stats_loaded=false`；失败 → 尽量重开原数据库并回滚，返回错误（“打开新数据目录的生词本失败（…）：{e}；已保留原目录”）。
+- 旧目录**保留不删除**（用户可手动清理）；迁移只复制生词本与音频缓存，不复制设置（设置始终在 APPDATA）；若设置了 `LEXICODE_DATA_DIR`，它会覆盖设置页选择的目录（设置页有提示与“来自环境变量”标注）。
+- 设置页显示：数据目录输入框（留空=默认）、更改目录…、恢复默认、打开目录（`explorer <当前生效目录>`）；当前生效目录与来源；错误时红字显示；说明“保存后生效…”。
 
-`app_data_dir()` 按以下顺序选择目录（`settings.rs:129-137`）：
+### 6.5 路径与目录汇总
 
-1. 环境变量 `APPDATA` 存在 → `%APPDATA%\LexiCode`（Windows 常规路径）；
-2. 否则取 `USERPROFILE`，不存在再取 `HOME` → `<home>/.lexicode`；
-3. 都不存在 → 当前工作目录下的 `./.lexicode`。
-
-`settings.json` 与 `wordbook.db` 都放在该目录下。数据目录可配置（`Settings.data_dir` / `LEXICODE_DATA_DIR`，D-续1）**尚未实现**（见第 8 节）。
-
-### 6.4 连接测试
-
-- 按钮「保存并测试连接」先保存设置，再启动线程执行 `llm::ping(&settings)`：校验 API Key 与模型名后，向 `endpoint()` 发送 `messages = [{"role": "user", "content": "ping"}]`、`max_tokens = 1` 的请求。请求体经同一个 `build_payload` 构造：DeepSeek 官方接口下 `ping` 同样会带 `thinking`（默认 `{"type": "disabled"}`；若 `settings.thinking == true` 则为 `"enabled"`），非官方端点不带；返回 400/422 且响应体提到 `thinking` 时同样会去字段重试一次。因此 `ping` 并不绕过思考开关，开启思考后连接测试也可能变慢。
-- `ping` 只检查 HTTP 成功与响应为合法 JSON，不检查 `choices` 内容；成功提示「连接成功：API Key、Base URL 与模型都可用」，失败提示「连接失败：{e}」。
-- 测试线程由 `testing` 标志防重入；测试期间按钮禁用并显示「测试中…」。
-
-## 7. UI 与简易 Markdown 渲染
-
-### 7.1 三页签与托盘交互
-
-- **顶栏**：标题「LexiCode」、副标题「AI 编程词典」；右侧为「置顶 / 已置顶」按钮、分隔线、「设置 / 生词本 / 查词」页签（从右往左排布）；点「设置」时同时把 `draft` 重置为 `settings` 克隆，点「生词本」时 `ensure_entries()`。
-- **查词**（默认）：输入框（提示「输入单词或代码标识符，例如 getUserById」）+「解释 / 查询中…」按钮；当 `split_identifier(&input)` 多于 1 段时显示「拆分」标签与各段 chip；操作按钮「朗读」「停止朗读」「加入生词本」「重新解释」「复制解释」「从剪贴板取词」；`pending` 时显示 spinner；下方可滚动区域渲染解释或使用说明（说明里显示当前热键 `self.hotkey_label` 与「默认使用 DeepSeek，第一次使用请先到「设置」填 API Key。」）。
-- **生词本**：搜索框（仅按 `term` 做大小写不敏感子串过滤，不搜索解释内容）、条数「共 N 条」、导入/导出按钮；列表按 `list()` 顺序显示每条词条的 `term`、`updated_at`、解释预览（`preview`，最多 90 字符）以及「查看」「朗读」「删除」按钮；空库/无匹配有对应提示。按钮排（`app.rs:810-832`）为「导入 CSV」「导入 Anki」「导入 TXT」「导出 CSV」「导出 Anki」「导出 TXT」「停止朗读」；导入/导出通过 `rfd::FileDialog` 选择文件：CSV 导入过滤器为 `csv`（已修正为只认 `.csv`，`.txt` 走 TXT 导入），Anki 为 `txt`/`tsv`，TXT 导入为 `txt`/`tsv`；导出默认文件名分别为 `lexicode-wordbook.csv`、`lexicode-anki.txt`、`lexicode-wordbook.txt`。状态文案：「已从 TXT 导入 {n} 条」「已导出 {n} 条到 TXT」等。
-- **设置**：见 6.2；含「模型/思考」「窗口」「启动」「数据与热键」等行，按钮「保存设置」「恢复默认」「保存并测试连接」。
-- **底部状态栏**：左侧状态信息（错误用红色，普通信息用弱化文字色）；右侧显示「热键 {hotkey_label}」，未生效时为「热键 {hotkey_label}（未生效）」。
-- **托盘**：托盘图标单击/双击恢复主窗口；右键菜单「打开 LexiCode」「退出」；关闭按钮在有托盘时改为隐藏到托盘（`EmptyWorkingSet` 降内存）；托盘「退出」才真正退出。`--minimized` 启动时只驻留托盘（托盘创建失败则正常显示窗口）。托盘图标丢失后能否重建见 9.2 第 2/15 条。
-
-### 7.2 `render_markdown` 支持范围
-
-`app.rs` 没有引入 Markdown 解析库，而是按行手写简易渲染器。当前支持：
-
-| 语法 | 行为 |
-| --- | --- |
-| 空行 | 插入 4 px 间距。 |
-| 标题：行首（`trim` 后）为 `### `、`## ` 或 `# ` | 去掉前缀；按 `### ` → `## ` → `# ` 顺序匹配；渲染为 15 px、加粗、`hyperlink_color` 颜色的文本；标题前加 6 px 间距、后加 1 px。**各级标题样式相同**，仅文字不同。 |
-| 列表项：行首为 `- `、`* ` 或 `• ` | 渲染为强化的「•」前缀 + 行内内容，使用 `horizontal_wrapped` 自动换行。不支持嵌套层级。 |
-| 行内 `**粗体**` | `**` 作为切换开关，成对之间的文本加粗。 |
-| 行内 `` `代码` `` | 反引号作为切换开关，成对之间的文本使用等宽字体并加 `extreme_bg_color` 背景。 |
-| 行内优先级 | 处于代码段内时不再识别 `**`（所以 `` `**不是粗体**` `` 会原样显示 `**`）；反引号本身总是切换代码状态。 |
-| 未配对的 `**` 或反引号 | 标记本身被消耗（不显示），其后的文本按当前状态渲染；没有转义语法。 |
-
-当前**不支持**（会按普通文本渲染或产生非预期显示，修改 Prompt 时应避免依赖）：
-
-- 表格（`| a | b |`）；
-- 围栏代码块（三个反引号；会被当作行内代码开关并丢失反引号）、缩进代码块；
-- 链接 `[text](url)` 与图片（不会变成可点击链接/图片）；
-- 有序列表 `1. `、任务列表、引用 `> `、分割线 `---`、删除线、斜体（单 `*` 行首加空格会被当列表，行内 `*italic*` 原样显示）；
-- 4 级及以上标题（`#### ` 不匹配任何标题前缀，按普通行显示）；
-- 嵌套列表、HTML 标签（除文字外不解析）；
-- 行内多空格/连续换行不会合并（每行独立渲染）。
-
-因此 `SYSTEM_PROMPT` 要求模型只输出 `###` 标题、`- ` 列表、行内反引号代码与少量文本，是与该渲染器配套的设计约束；`docs/PROMPT.md` 有修改 Prompt 时的兼容性清单。
-
-### 7.3 生词本预览 `preview`
-
-`preview(text)` 用于生词本卡片摘要：逐行 `trim`，去掉行首 `#` 再 `trim`（所以 Markdown 标题标记会被去掉、标题文字保留），跳过空行，用空格拼接；累计到 90 字符即停止，最终取前 90 字符，超出则追加「…」。例：`### 一句话\ngetUserById 用来按 id 取用户\n` → `一句话 getUserById 用来按 id 取用户`（`app.rs` 测试覆盖）。
-
-## 8. 后续扩展点
-
-下表同时列出后续扩展点与已落地的工程化项；未实现者特别标注「未实现」，已落地项注明当前状态与实测边界：
-
-| 扩展点 | 当前状态 | 后续可能的改动位置 |
+| 用途 | 路径 | 来源 |
 | --- | --- | --- |
-| UI Automation 取词 | **未实现**。当前仍只有「模拟 Ctrl+C + 读剪贴板」（`capture.rs`）；无 `TextPattern`、无焦点元素读取、无 UIA 回退。B8 调研文档：`docs/uia-research.md`。其 P1 加固中已落地：等修饰键松开、取到选区后恢复原剪贴板（纯文本）、区分「选区/旧剪贴板」并在状态栏说明、失败文案；仍保留：终端误中断、自窗口/管理员窗口 UIPI、无选区时仍沿用旧剪贴板（现为显式说明而非拒绝）。P2 再引入 UIA-first：UIA TextPattern 取选区 → 失败回退模拟 Ctrl+C（仅接受剪贴板序列变化）→ 再失败转显式「从剪贴板取词」或手动输入；需新增 COM/`Win32_UI_Accessibility` 依赖或封装 crate 并做真机矩阵。引用以 `docs/uia-research.md` 为准。 | 新增 UIA 取词模块（独立 MTA 线程）；`capture::copy_selection` 作为兜底；热键线程改为按「UIA → Ctrl+C → 显式剪贴板」顺序取词；P1 剩余项可先在现有 `capture.rs`/`app.rs` 实现。 |
-| 热键可配置 | **已实现（C-续3，2026-12-19 23:17）**。`Settings.hotkey`（默认 `Ctrl+Alt+D`）+ `src/hotkey.rs` 纯函数 + 设置页输入框/「应用」/当前生效提示 + 状态栏动态展示；支持修饰键 + A–Z/0–9/F1–F12，至少一个修饰键；运行期改键先注销旧键再注册新键，失败回滚旧键并报错、不写盘；旧 JSON 缺字段走默认；热键监听线程无条件启动。**未实现**：按键录制按钮（P1 增强）、更多主键（Space/Tab/Enter/Esc/方向键）。 | 录制按钮可复用 `ctx.input` 事件；扩展 `KEYS` 表与 `normalize_hotkey` 校验；改键流程集中在 `app.rs` 的 `try_switch_hotkey`/`switch_hotkey`/`apply_hotkey`。 |
-| 热键冲突处理 / 单实例 | **单实例已实现（C-续4 部分，lead 2026-12-20 00:15–00:16）；热键冲突提示卡/重试/白名单未实现**。单实例：`src/single_instance.rs`（命名互斥量 `Local\LexiCode.SingleInstance` + `CreateMutexW`；第二实例不建窗口，`activate_existing()` 最多约 5 秒，优先给旧实例托盘窗口 Post `WM_APP+2`、兜底按标题 `LexiCode` 恢复并置前，随后 exit 0）；`tray.rs` 增加 `TRAY_WINDOW_CLASS` / `SHOW_REQUEST_MESSAGE` 与 `tray_wnd_proc` 分支；`Cargo.toml` 增加 `Win32_Security`；真机双开/托盘/最小化/`--minimized` 均通过（见 9.1）。**仍待做**：启动注册失败只把中文错误放状态栏/设置页，可手动换键；无「重试注册」提示卡、无冲突白名单/关闭第三方进程。 | 提示卡：`main`/`app` 的 `HotkeyStartup.error` 驱动 UI；白名单：`Settings.conflict_processes` + ToolHelp 进程枚举 + 确认后才 `TerminateProcess`（默认空，不自动杀进程）；单实例激活细节在 `single_instance::activate_existing`（按窗口类/标题查找、`PostMessageW`），若窗口标题/类名改动需同步。 |
-| 流式输出 | **未实现**。`llm::request` 请求体固定 `"stream": false`，使用 `reqwest::blocking` 等待完整 JSON；UI 只显示 spinner，不支持逐段渲染或中途取消。 | 改为流式 HTTP + SSE 解析；UI 增量更新 `result`；`request`/`explain` 接口调整。 |
-| 深度思考（`thinking`） | **已实现（0.1，2026-12-19 21:15–21:16）**。`Settings.thinking`（默认 `false`）+ 设置页「思考模式」复选框；`sends_thinking_flag` 判定为 DeepSeek 官方接口时，`build_payload` 才附加 `thinking: {"type": "enabled" 或 "disabled"}`，非官方端点不发送；官方接口返回 400/422 且响应体小写含 `thinking` 时自动去字段重试一次；`ping` 同样遵循（默认带 `disabled`）。无流式输出，开启后耗时/token 消耗可能明显增加且仍受 120 秒超时限制；A3 已确认设置页可见，但开启后的真实耗时/返回形态无专项记录。 | 扩展 `sends_thinking_flag` 以覆盖其它支持该字段的端点；若要展示推理过程需解析额外响应字段（当前只读 `choices[0].message.content`）。 |
-| 回答档位（简洁/详解）/ usage / max_tokens 调整 | **未实现（C-续5）**。当前 `SYSTEM_PROMPT` 固定六段（约 553 字符），`max_tokens` 默认 1200，响应 `usage` 被忽略，无 `Explanation` 结构或 `lookups` 统计表。设计见 `docs/roadmap-v0.2.md` §2.5。 | `src/llm.rs`（提示词、`build_payload`、响应解析、`PROMPT_VERSION`）、`src/settings.rs`（`answer_style`、默认 `max_tokens=800`）、`src/wordbook.rs`/新 `cache.rs`（`lookups` 表）、`src/app.rs`（档位切换与 token 展示）。 |
-| 查询缓存（生词本之外） | **未实现（C-续6）**。当前只有生词本命中路径（`find` 且解释非空即直接展示）；无 `lookup_cache`/`lookups` 表、无缓存命中统计、无「清除查询缓存」。设计见 `docs/roadmap-v0.2.md` §2.6。 | 新表 + `wordbook`/`cache` 查询；`start_lookup` 在读生词本后增加缓存读取；`force` 跳过读但成功后可覆盖写；缓存 key 含 `style`/`model`/`prompt_version`；`length` 截断结果不写缓存。 |
-| 托盘图标 / 关闭到托盘 / 开机自启 | **已实现（2026-12-19 23:50–23:57，lead）**。`src/tray.rs`（Win32 隐藏窗口 + `Shell_NotifyIconW`；左键/双击显示，右键菜单「打开 LexiCode / 退出」；关闭按钮改为隐藏到托盘并 `EmptyWorkingSet`；托盘「退出」真正退出）；`src/autostart.rs`（HKCU Run 写 `"<exe>" --minimized`，`is_enabled`/`enable`/`disable`/`sync`）；`Settings.start_with_windows`；`main` 识别 `--minimized` 并 `with_visible(!start_hidden)`；`app` 的 `logic()` 处理托盘请求/关闭拦截/首次隐藏；无托盘时关闭即退出且忽略 `--minimized`。**未实现/缺口**：（任务栏重建消息 `WM_TASKBARCREATED` 尚未实现，Explorer 重启后托盘图标不自动恢复，见 9.2 第 2/15 条）、托盘菜单「置顶」开关、关闭行为设置项（目前有托盘就固定隐藏）、开机自启的注册表真实写入仅靠保存设置时 `sync`（未在启动时校验/修复）。单实例激活旧窗口复用本模块的 `SHOW_REQUEST_MESSAGE`/`TRAY_WINDOW_CLASS`（见 9.2 第 1 条）。 | 托盘：在 `tray_wnd_proc` 处理 `RegisterWindowMessageW("TaskbarCreated")` 并 `NIM_ADD` 重建；自启：设置页/启动时调用 `is_enabled` 核对；关闭行为可加设置字段。 |
-| 安装包 / 图标 / 桌面快捷方式 | **图标已实现；安装包未实现**。`assets/make_icon.py`（Pillow 生成 1024 母版：蓝紫→天蓝渐变圆角方块 + 白色「A 文」）→ `assets/lexicode.ico`（16–256 多尺寸）、`assets/lexicode-256.png`、`assets/icon-64.rgba`；`build.rs` 调 `rc.exe` 把图标 + VERSIONINFO 嵌进 EXE；`main` 用 `.with_icon(IconData)` 作为窗口图标；托盘 `LoadIconW` 用资源 ID 1；桌面快捷方式 `LexiCode.lnk` 已由 lead 创建并指向 `target\release\lexicode.exe`，快捷方式图标已改指向稳定路径 `%LOCALAPPDATA%\LexiCode\lexicode.ico`（`lexicode.ico` 69,883 B；lead 00:03 补充；记录见 `docs/roadmap-v0.2.md` §7）。**未实现**：MSI/NSIS 安装器、自动更新、签名。 | 安装器配置（C-续8）；`Cargo.toml` 版本与 `CHANGELOG`；`build.rs` 的 `rc.exe` 定位在非 MSVC/缺 SDK 时只给 warning、不嵌图标。 |
-| CI 与 Release 工作流 | **已落地，未在 GitHub runner 实跑**。`.github/workflows/ci.yml`：`windows-latest` 上依次 fmt → clippy `-D warnings` → test → build，使用 `--locked` 与 `Swatinem/rust-cache`；`.github/workflows/release.yml`：`v*` tag 触发，zip 含 exe/LICENSE/README 与 `.sha256`，打包脚本本地实测通过。本机 `cargo build --release` 通过（exe 约 11.8 MB；具体字节数随构建变化，构建/真机验证由 lead 并行进行）。**尚无 GitHub Release 发布包，runner 结果待首次 push/PR 与 tag 验证**。 | 首次 push 后观察 runner；发 tag 前核对版本号与 README/文档；C-续8 发布准备（版本号 0.2.0、CHANGELOG、Release）。 |
-| 集成测试 | **已落地**。`src/lib.rs` 已拆出并导出 11 个模块；`tests/` 现有 5 个正式测试文件、40 个集成用例（`term_integration.rs` 10、`wordbook_integration.rs` 12、`settings_integration.rs` 6、`regression_integration.rs` 6、`txt_integration.rs` 6），通过 `lexicode` 库公开接口调用；2026-12-20 00:16 实测 `cargo test --locked` 92 passed（52 单元 + 40 集成；新增 `single_instance` 1 个 Windows-only 单测）。部分辅助函数（`build_user_prompt`、`clean_captured`、`render_markdown`、`preview`、`inline_segments`、`build_payload`、`sends_thinking_flag`、`parse_txt_*` 等）仍是模块私有，由模块内单元测试覆盖；集成测试只测公开契约。`tests/tmp_txt_real.rs` 为临时真机验证文件（1 例，读用户桌面 `wordbook.txt`），始终**不应计入/提交**；00:09 复核已不在 `tests/`（见 9.1）。 | 新增行为优先加到 `tests/*.rs`（只新增测试文件，不改 `src`）；若需覆盖私有纯函数，需由 Codex 调整可见性或走单元测试。 |
-| schema 迁移 | **未实现**。仅 `CREATE TABLE/INDEX IF NOT EXISTS`，无版本号与迁移；TXT/CSV/Anki 均无事务。 | `Wordbook::from_conn` 增加迁移步骤；导入导出加事务。 |
-| 数据目录可修改（D-续1） | **未实现**。`app_data_dir()` 仍按 `APPDATA` → `USERPROFILE`/`HOME/.lexicode` → `./.lexicode` 固定计算；无 `Settings.data_dir`、`LEXICODE_DATA_DIR`、迁移/备份逻辑。设计见 `docs/roadmap-v0.2.md` §6.1。 | `settings`（`data_dir`、`resolve_data_dir`、路径函数签名调整）、`app`（重开 DB/迁移 UI）、文档与测试。 |
-| 解释语言 / 界面 i18n（D-续2 / D-续3） | **未实现**。Prompt 仍固定简体中文；设置页/错误/界面文案全为中文硬编码；无 `explain_language` / `ui_language` / `src/i18n.rs`。设计见 `docs/roadmap-v0.2.md` §6.2。 | `llm`（语言参数、`PROMPT_VERSION`/缓存 key）、`settings`、`app`、新 `i18n.rs`。 |
-| UI 美化 / 主题（C-续1） | **未实现**。`configure_style` 仅设置 `item_spacing`、`button_padding` 与圆角 6；无 `Settings.theme`、`src/theme.rs`、卡片/分段页签/配色体系。设计见 `docs/roadmap-v0.2.md` §2.1。 | `app.rs` 三页签/顶栏/状态栏、`settings.rs`（`theme`）、新 `theme.rs`。 |
-| 音频缓存 / Edge TTS（C-续7） | **未实现**。仍每次 `PowerShell + System.Speech`，无 WAV/MP3 缓存、无 `tts_engine`/`tts_voice`/`tts_rate`/`tts_cache` 设置、无 Edge TTS 与自动回退；`Speaker::stop` 已接 UI（A-续5）。设计见 `docs/roadmap-v0.2.md` §2.7。 | `tts.rs`（WAV 缓存、`PlaySoundW`/`mciSendStringW`、Edge 引擎）、`settings.rs`、`app.rs`（朗读分区 UI）、`Cargo.toml`（如需 WAV/HTTP 依赖）。 |
-| 托盘常驻 / 开机自启 | **已实现（见上方「托盘图标 / 关闭到托盘 / 开机自启」行）**；UI Automation 取词仍**未实现**。 | 见上。 |
+| 设置文件 | `%APPDATA%\LexiCode\settings.json` | 固定（`settings_path`）；不随数据目录变化 |
+| 生词本数据库 | `<数据目录>\wordbook.db` | `wordbook_path_for`/`resolve_data_dir` |
+| 音频缓存 | `<数据目录>\audio\*.wav`（亦清 `.mp3`） | `audio_dir_for`（`Settings::load()`） |
+| 默认数据目录 | `%APPDATA%\LexiCode` | `app_data_dir` 回退链 |
+| 安装目录资源 | 窗口图标 `assets/icon-64.rgba`；EXE 资源 `assets/lexicode.ico` | `main.rs`/`build.rs` 编译期嵌入 |
 
-## 9. 待同步与已知问题
+---
 
-### 9.1 当前状态、实测与待同步事项
+## 7. 界面、主题与 i18n
 
-- **A1/A2/A3/A4 已通过（至 2026-12-20 00:18 `AGENTS.md`）**：A3 真机冒烟通过——设置页「思考模式」可见；「保存并测试连接」返回「连接成功：API Key、Base URL 与模型都可用」；朗读子进程存在且 `MainWindowHandle=0`（不闪控制台），退出后无残留 `powershell.exe`；「加入生词本」→ 生词本页出现词条 → 重启后仍在；导出/导入 CSV、Anki、TXT 走原生对话框；删除生效；最小化窗口 + 热键能恢复并取到选区（`target/restore-test.log`）。另有 A-续1/2（有选区时还原原剪贴板 `SENTINEL-CLIP`、无选区时沿用剪贴板并提示）、A-续4/5（`Vec<T>` 输入与「停止朗读」）、A-续6（隔离 `APPDATA` + `DEEPSEEK_API_KEY` 验证 Key 不落盘）、C-续2（顶栏置顶、固定大小、重启保持、旧配置兼容）、C-续3（默认键、改 `Ctrl+Shift+F9` 立即生效/重启保持/非法与占用回滚/旧键失效）、D-续4（桌面 `wordbook.txt` 82 条导入与往返；lead 00:03 确认 `import_txt` 导入 82 条且 `export_txt` 再导入无损）、托盘/自启/图标（关闭到托盘进程存活、`--minimized` 隐藏启动、托盘左键恢复、托盘「退出」、`Ctrl+Alt+D` 从托盘恢复、HKCU Run 临时集成测试；桌面快捷方式 `LexiCode.lnk` 图标已改指向稳定路径 `%LOCALAPPDATA%\LexiCode\lexicode.ico`，`lexicode.ico` 69,883 B，见 lead 00:03）、**单实例（lead 00:17–00:18：首实例前台；重复启动第二进程 exit 0 且进程数始终 1；关闭到托盘/最小化/`--minimized` 后重复启动均恢复旧窗口并置前）**等真机记录（见 `AGENTS.md` 变更记录与 lead 00:16–00:18 同步；本文作者未复跑，仅阅读记录）。
-- **测试与构建（2026-12-20 00:16 实测，lead 00:18 同步）**：`cargo test --locked` **92 passed（52 单元 + 40 集成）**；`cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release` 通过（lead 00:16 实测）；**release exe 11,807,744 B、mtime 2026-12-20 00:16:36**（当前产物；本文作者只读核对了字节数与 mtime）。按 00:16 源码/测试清点，单元分布为 app 4 / autostart 2 / capture 6 / hotkey 9 / llm 7 / settings 3 / single_instance 1 / term 6 / wordbook 14 = 52；集成 regression 6 / settings 6 / term 10 / txt 6 / wordbook 12 = 40，与 lead 00:16 的 52 + 40 一致。`AGENTS.md`（00:18）已更新为 92 passed = 52 单元 + 40 集成，与实测一致。历史测试数不再逐项列出（见 `AGENTS.md` 变更记录）；当前为 92（52 + 40）。
-- **`tests/tmp_txt_real.rs` 临时文件（已移除）**：`tests/tmp_txt_real.rs`（27 行，1 个 `#[test]`）读取用户桌面 `wordbook.txt` 验证 82 行导入与往返，头部注释写明「Temporary verification ... deleted right after use」；00:01 检查时仍在仓库 `tests/` 下且无 `#[ignore]`，**00:09 只读复核 `tests/` 仅剩 5 个正式测试文件（`regression_integration.rs`、`settings_integration.rs`、`term_integration.rs`、`txt_integration.rs`、`wordbook_integration.rs`），该临时文件已不在 `tests/`**。它始终不计入 40 个集成计数；若保留过，`cargo test` 会依赖本机桌面文件（CI 上会失败）并使计数变成 93（92 + 1）。
-- **release exe 与 CI/Release**：`cargo build --release` 已通过（2026-12-20 00:16:36 的 release exe 为 11,807,744 B；构建与真机验证由 lead 并行进行，本文作者仅只读查看过 `target/release/lexicode.exe` 的元数据）；`target/` 被 `.gitignore` 忽略，release exe 不随源码提交。`.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 已存在，但均**未在 GitHub runner 实跑**，**尚无 GitHub Release 发布包**；runner 结果待首次 PR/tag 验证（`main` 已由 A-续3 推送）。
-- **托盘/自启/图标的源码与 `AGENTS.md` 的一致性**：`AGENTS.md`（00:18）已注明任务栏重建消息 `WM_TASKBARCREATED` 尚未实现（Explorer 重启后托盘图标不自动恢复）；`src/tray.rs`（现 280 行）实际只处理 `SHOW_REQUEST_MESSAGE`、`WM_TRAY` 与 `WM_COMMAND`，无重建逻辑；菜单项（「打开 LexiCode」「退出」）与测试计数已一致。本文按源码描述；若后续补上重建逻辑，请同步本表与 `src/tray.rs` 行号。
-- **深度思考（thinking）**：实现自 21:15–21:16 未变；`ping` 与 `explain` 共用 `build_payload`/`request`；A3 确认设置页可见，但**开启 `thinking=true` 后的真实耗时、超时与返回形态仍无专项真机记录**。21:19–21:20 修复未改变 thinking/重试逻辑；`llm.rs` 仍为 281 行。
-- **C-续4 部分完成（单实例，lead 2026-12-20 00:15–00:16）**：`src/single_instance.rs` 命名互斥量 + `activate_existing()`（优先托盘 `WM_APP+2`，兜底按标题恢复）；`tray.rs` 的 `TRAY_WINDOW_CLASS`/`SHOW_REQUEST_MESSAGE`；`main` 开头取锁、第二实例激活旧窗口后退出；`Cargo.toml` 增加 `Win32_Security`；真机 5 场景通过（见上）。**仍待做**：启动注册失败提示卡/「重试注册」/换键按钮、可选冲突白名单/结束占用进程；当前热键冲突仍只能设置页手动换键（`try_switch_hotkey` 未变）。`docs/roadmap-v0.2.md` 的 v0.2 顺序：C-续4 剩余 → C-续1 → …。
-- **默认模型名 `deepseek-flash`**：`src/settings.rs` 的 `DEFAULT_MODEL`。`docs/分工详情单.md` 的待确认事项仍列有默认模型名待用户确认；若最终调整，需要同步源码默认值与文档。
-- **并行交付物**：`README.md`、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/uia-research.md`、`docs/roadmap-v0.2.md`、`docs/issues-from-dsh.md`、`docs/分工详情单.md` 由 lead / readme-docs 维护；本 agent 只改 `docs/ARCHITECTURE.md`、`docs/PROMPT.md`（本轮也按 lead 要求同步 `docs/roadmap-v0.2.md` 与 `docs/issues-from-dsh.md` 的状态；`docs/uia-research.md` 未改）。若这些文档与本文表述不一致，以源码为准并请同步；本文未逐段核对 `README.md` / `CHANGELOG.md` / `CONTRIBUTING.md` 全文。
-- **本文作者未执行**：未运行 `cargo`、未运行 `git`、未调用真实 LLM、未做真机操作；文中带实测数字或命令结果的结论来自 `AGENTS.md`、`docs/分工详情单.md`、`docs/roadmap-v0.2.md` 与 lead 在 23:57、00:03、00:16–00:18 的同步记录（含 Codex/lead 23:50–23:57 与 lead 00:15–00:18 的真机记录）；本文作者仅用只读命令核对源码/测试文件内容、文件时间戳与大小、`#[test]` 数量、`.gitignore` 与 exe 元数据。thinking、托盘、自启、热键切换、TXT、单实例真机行为未经本 agent 复验。
+### 7.1 布局
 
-### 9.2 源码审阅观察（仅记录，未修改 `src/**`）
+- 顶栏（`top_bar`，`app.rs:1287`）：品牌“LexiCode”+ 副标题、右上角“置顶/已置顶”按钮（`toggle_pinned`，立即生效并写盘）、页签“查词 / 生词本 / 设置”（选中态高亮）。顶栏下方在 `show_hotkey_prompt && current_hotkey.is_none()` 时显示热键提示卡（`hotkey_prompt`，`app.rs:814`）。
+- 底栏（`status_bar`，`app.rs:1340`）：状态信息（成功/错误色，带旋转指示表示请求中）。
+- 中央面板：按 `Tab` 显示 `lookup_tab`（1378）/`wordbook_tab`（1687）/`settings_tab`（1984）；均为可滚动区域（查词/生词本/设置内容超出窗口高度时滚动）。
+- 窗口：默认 560×720、最小 460×560；`pinned`/`fixed_size` 启动时通过 `ViewportBuilder` 生效，运行期由 `apply_window_prefs`（`app.rs:374`）发送 `WindowLevel`/`Resizable`/`EnableButtons` 并用 `sync_window_frame`（`app.rs:2780`）直接改 Win32 样式位兜底（固定大小且最大化时 `ShowWindow(SW_RESTORE)`），每帧同步。
+- 托盘/关闭/隐藏：见 §3.3、§8.1。
 
-以下为阅读 2026-12-20 00:16 源码（含 00:15–00:16 新增的单实例修复）与 00:16 测试文件时发现的边界行为，供 Codex/lead 评估；未经运行验证，不构成对 A3 结论的否定。21:19–21:20 修复、B-续1 核对以及 21:33–23:57 的修复（窗口恢复原生实现、取词移入热键线程、A-续 系列、C-续2/3、D-续4、托盘/自启/图标）与 00:15–00:16 的单实例修复见 9.1 与 `AGENTS.md`；下面主要列仍存在或残余的边界。
+### 7.2 查词页（`lookup_tab`，`app.rs:1378`）
 
-1. **单实例已实现；热键冲突处理（提示卡/重试/白名单）未做，注册失败仍只能手动换键（`single_instance.rs` / `main.rs` / `app.rs` / `hotkey.rs`）**：**单实例**（C-续4 部分，lead 00:15–00:16）在 `main` 开头 `single_instance::acquire()` 取命名互斥量 `Local\LexiCode.SingleInstance`；`Ok(None)` 时 `activate_existing()` 最多等约 5 秒（50×100ms），优先 `FindWindowW(TRAY_WINDOW_CLASS, null)` + `PostMessageW(SHOW_REQUEST_MESSAGE)`，兜底 `FindWindowW(null, "LexiCode")` 恢复/置前，然后 `return Ok(())`（不建窗口/热键/托盘）；`guard` 活到 `main` 结束。残余边界：`acquire()` 返回 `Err`（`CreateMutexW` 失败，少见）时 `main` 打印后继续启动，此极端情况可能双开；`activate_existing()` 依赖托盘窗口类名 `LexiCodeTray` 或主窗口标题 `LexiCode`，找不到时第二实例仍退出但不提示用户（仅 `eprintln!`，release 无控制台）；`PostMessageW` 成功不等待确认。**热键冲突侧**：启动注册失败只把中文错误放状态栏/设置页，没有「重试注册」提示卡、没有冲突白名单/结束占用进程；`try_switch_hotkey`（`app.rs:1248-1287`）先 `unregister` 旧键，若 `unregister` 失败直接返回 `Err` 且 `current_hotkey` 仍为旧键（`app.rs:1260-1264`，此时旧键实际可能仍在系统注册，也可能已失效，取决于失败原因）；新键注册失败会尝试恢复旧键，旧键也恢复失败则 `current_hotkey = None`（`app.rs:1269-1283`）。`normalize_hotkey` 只支持 A–Z/0–9/F1–F12（roadmap 原设想的 Space/Tab/Enter/Esc/方向键未支持）；无录制按钮。`--minimized` 在托盘创建失败时被忽略（`app.rs:176-177`）。
-2. **热键监听与窗口恢复的残余边界（`app.rs` / `tray.rs` / `single_instance.rs`）**：监听线程只在 `Pressed` 时动作，连续按热键会串行排在首次 `copy_selection`（最多 800 ms 修饰键等待 + 读剪贴板）之后（`app.rs:183-203`）；`restore_window_native` 按窗口标题 `LexiCode` 查找（`app.rs:1325-1348`），标题变化或其它同名窗口会命错/找不到，失败静默（单实例已保证本程序不会双开，见第 1 条）；`SetForegroundWindow` 受 Windows 前台锁定策略限制，后台进程可能抢不到前台；非 Windows 下 `restore_window_now` 为空操作。**单实例激活的残余边界**：`activate_existing_native` 优先按窗口类 `LexiCodeTray` 找托盘窗口、兜底按标题 `LexiCode` 找主窗口；托盘窗口存在但 `PostMessageW` 失败时会走标题兜底；`PostMessageW` 成功即返回，不等待/不确认旧窗口已置前；`FindWindowW` 失败时第二实例仍退出（不会双开），但用户可能以为没反应（仅 `eprintln!`）。**托盘没有 `WM_TASKBARCREATED` 处理**（`AGENTS.md` 00:18 已注明尚未实现）：`tray.rs` 只处理 `SHOW_REQUEST_MESSAGE`/`WM_TRAY`/`WM_COMMAND`；Explorer 重启后图标不会自动恢复，窗口若已隐藏只能靠热键/重启/再次启动 exe（第二实例激活旧窗口）找回。`tray::trim_working_set` 只在 `hide_to_tray` 时调用，隐藏期间不周期性换出。
-3. **查询状态机的窄竞态仍在（`app.rs`）**：`start_lookup` 在 `pending` 检查之前就写 `self.input = term`（`app.rs:430` 与 `447-450`）；若 A 查询在途时提交 B（被「上一个查询还没结束」拒绝），A 的结果到达时会因 `term != normalize_term(&self.input)` 被当成过期结果丢弃，用户需重新提交 B。另外 `Explained` 在词条匹配校验之前先执行 `pending = false`（`app.rs:512-517`），旧查询的过期结果可能提前清掉新查询的 `pending`（结果本身会被丢弃，不会覆盖当前词条）；缓存命中分支会直接 `pending = false`（`app.rs:439`），若当时有查询在途也可能提前解除 `pending`。`start_lookup` 的缓存命中先于 `pending` 检查，因此缓存命中可以在旧请求在途时立即展示。
-4. **剪贴板/取词残余边界（`capture.rs`）**：A-续1 只还原纯文本，图片/富文本被模拟 Ctrl+C 覆盖后还原不了；无选区且旧剪贴板非空时仍沿用旧剪贴板（这是「先复制再按热键」的设计用法），现在靠 `CaptureSource::Clipboard` 与状态栏「没有取到选区，已沿用剪贴板内容…」说明，但用户若没注意仍可能查到旧内容；前台是终端且无选区时 Ctrl+C 可能中断进程；自窗口/管理员窗口（UIPI）等情况见 `docs/uia-research.md`；`copy_selection` 的读剪贴板循环未按序列号二次校验，只取第一个 `trim` 非空文本（`capture.rs:119-132`）。
-5. **`normalize_term` 的残余边界（`term.rs`）**：A-续4 已保留泛型尖括号（`Vec<T>`、`Option<Vec<T>>`、`HashMap<String, Vec<u8>>`、`a < b`、`x >= y` 不变；`<Vec<T>>`→`Vec<T>`、`<div>`→`div`），但 `()[]{}` 仍在普通标点表里：`foo()` → `foo`、`arr[]` → `arr`、`(a)` → `a`；弯引号 `“”` 不处理（测试明确保留）；块标记样输入等不在规范化范围。
-6. **`thinking` 判定与重试的边界（`llm.rs`）**：`sends_thinking_flag` 对 `base_url.trim().to_ascii_lowercase()` 只做 `contains("://api.deepseek.com")` / `starts_with("api.deepseek.com")` 判断（`llm.rs:101-104`），不解析 URL host：形如 `https://api.deepseek.com.example.test` 或把官方地址放在路径/查询里的代理会被误判并发送 `thinking`；其它域名/IP 访问官方服务则不会带。400/422 去字段重试只以「响应体转小写含 `thinking`」为条件（`llm.rs:135-148`），若错误文本碰巧提到该词但根因无关仍会多一次请求；重试仅一次。开启思考后只读取 `choices[0].message.content`（`llm.rs:58-76`），不解析 `reasoning_content` 等推理字段；120 秒总超时与 `max_tokens` 对思考模式可能偏紧；重试分支与真实思考行为无自动化/真机专项覆盖。
-7. **截断警告的残余边界（`llm.rs` / `app.rs`）**：仅当 `content` 非空且 `finish_reason == "length"` 时追加一次性警告（`llm.rs:70-76`）；若服务端未给 `length` 或截断原因不同，仍会静默展示不完整内容。警告文本拼在 `result` 尾部，开启 `auto_save`（或手动「加入生词本」）时会一并写入生词本，之后缓存命中/「查看」仍带警告，直到「重新解释」刷新。
-8. **CSV 导入启发式与无事务（`wordbook.rs`）**：`is_own_export_row` 只要「至少 4 列且第 3、4 列匹配 `%Y-%m-%d %H:%M:%S`」就按本程序导出处理，外部 CSV 若恰好 4 列且后两列是时间戳格式会被丢弃后两列；非本程序导出的 4 列以上数据会把第 2 列起全部非空字段用换行拼进解释。CSV/Anki/TXT 导入均逐行 `upsert`、无事务，中途失败时已导入行保留。
-9. **Anki / TXT 的剩余边界（`wordbook.rs`）**：
-   - Anki：只识别 6 种元信息前缀，其它以 `#` 开头的行会当作词条（为保留 `#define`/`#include`，但普通注释 `# note` 也会被导入）；导出只把解释中的 `\t` 替换为空格、`\n` 替换为 `<br>`，不转义解释中字面的 `<br>`（再导入会变成换行）；导入只识别 `<br>`、`<br/>`、`<br />` 三种写法；`term` 中的 `\t`/`\n`/`\r` 已在导出时替换为空格（A-续7）。
-   - TXT：整份文件只要有一行 `trim` 后匹配 `^=== .+ ===$` 就按块格式解析——TSV/纯词表文件若某解释行恰好匹配该模式会被误判（之前的行被当作文件头忽略）；块格式首尾空行会被裁剪、外部块格式中以 `\` 开头的行会丢一个 `\`；只识别 `# `（`#` 后跟空格）注释，`#` 单独一行或 `#\t` 不跳过；无事务；TXT 不保存时间戳（重新导入刷新 `updated_at`）；`term` 中的 `\t`/`\n`/`\r` 导出时替换为空格。
-10. **Markdown 渲染器不校验配对（`app.rs`）**：`**` 与反引号只做状态翻转，未配对时标记被吞掉且后续文本沿用当前粗体/代码状态，格式异常的模型输出可能污染后续整段；不支持表格、围栏代码块、链接等（见 7.2）。
-11. **SQLite 细节（`wordbook.rs`）**：`COLLATE NOCASE` 只折叠 ASCII 大小写；`created_at`/`updated_at` 为本地时间秒级精度，同秒多次 upsert 的排序由 `id DESC` 兜底；无 schema 版本与迁移（仅 `CREATE ... IF NOT EXISTS`）；无事务；单连接只在 UI 线程使用，无并发访问设计。
-12. **非 Windows 降级（`capture.rs` / `tts.rs` / `tray.rs` / `autostart.rs` / `app.rs`）**：`capture::send_ctrl_c` 在非 Windows 返回错误，`copy_selection` 仍会尝试读剪贴板；`tts.rs` 直接调用 PowerShell，非 Windows 下 `speak` 报「无法启动 Windows 朗读引擎…」；`tray::Tray::new` 返回 `Err("系统托盘仅支持 Windows")`（托盘恒为 `None`，关闭窗口即退出、`--minimized` 无效）；`autostart::enable` 在非 Windows 报错、`is_enabled` 为 `false`；`restore_window_now` 在非 Windows 为空操作。项目目标平台为 Windows。
-13. **环境变量兜底 Key 不再落盘（A-续6）及残余**：`Settings::save()` 写 `for_disk(env_api_key())`，等于当前 `DEEPSEEK_API_KEY` 的 `api_key` 被清空（`settings.rs:82-105`）；设置页在 Key 来自环境变量时显示提示。残余：若用户**手动输入**的 Key 恰好等于当前环境变量值，保存时也会被清空；若之后删除/更改环境变量，`settings.json` 里没有该 Key；`for_disk` 只做 `trim` 后精确比较；环境变量本身不写入文件。
-14. **`.gitignore` 已覆盖主要本地数据，但默认导出的 txt 仍未忽略**：当前忽略 `/target/`、`*.pdb`、`*.rs.bk`、`.DS_Store`、`/lexicode-wordbook.csv`、`/.lexicode/`、`/audio/`、`/settings.json`、`*.db`、`*.db-shm`、`*.db-wal`。`lexicode-anki.txt`、`lexicode-wordbook.txt` 若用户导出到仓库根目录不会被忽略；`settings.json` 仅忽略根目录（回退目录 `./.lexicode` 已整体忽略）。
-15. **托盘/隐藏/关闭的残余边界（`app.rs` / `tray.rs`）**：有托盘时点 X（含 Alt+F4）一律隐藏到托盘并 `EmptyWorkingSet`，没有「关闭即退出」设置项；托盘丢失（见第 2 条）后窗口若已隐藏，没有图标可点，只能靠热键、重启或再次启动 exe（第二实例会激活旧窗口）；托盘销毁/退出依赖 `Drop` 与 `allow_close`，`--minimized` 首帧基于 `logic()` 隐藏（窗口在首帧前可能短暂可见，取决于 eframe 调度）；托盘回调与 `logic()` 通过原子标志 + `request_repaint` 通信，`APP_CTX` 为进程级 `OnceLock`（单实例由 `single_instance` 保证，见第 1 条）。
-16. **开机自启的残余边界（`autostart.rs`）**：注册表 `Run` 值保存的是写入时的 exe 绝对路径 + `--minimized`；若 exe 被移动/改名，旧路径失效；`sync` 只在保存设置成功后调用，启动时不校验/修复 Run 值；`enable`/`disable` 写入失败只作为保存设置的附加提示；`start_with_windows` 默认 `false`，旧 JSON 兼容；无「开机自启是否生效」的 UI 状态回显（设置页只显示复选框）。
-17. **置顶/固定大小的残余边界（`app.rs` / `main.rs`）**：`apply_window_prefs` 只在 `ui()` 中调用（`app.rs:1231`），窗口隐藏到托盘期间不应用（期间也无法从 UI 改设置；但托盘恢复后下一帧会补）；`sync_window_frame` 每帧调用 Win32 改样式位兜底（有少量每帧开销）；`toggle_pinned` 保存失败时内存中的 `settings.pinned`/`draft.pinned` 已切换且下一帧会应用，状态栏报错但不回滚（`app.rs:307-321`）；固定大小同时禁用调整大小与最大化按钮（`with_resizable(false)` / `with_maximize_button(false)` + `EnableButtons`），若窗口已最大化会 `SW_RESTORE`。
-18. **`tests/` 中的临时文件（已移除）**：`tests/tmp_txt_real.rs` 曾依赖用户桌面 `wordbook.txt` 绝对路径且未 `#[ignore]`，00:01 仍在、00:09 复核已不在 `tests/`（见 9.1）；`tests/settings_integration.rs` 在 23:55 更新过以覆盖新字段，但本轮未逐条审阅其实现（仅确认无 `#[ignore]`/`cfg` 且用例数为 6）。
-19. **文档与实现的一致性核对**：`AGENTS.md`（00:18）已注明 `WM_TASKBARCREATED` 尚未实现，与 `src/tray.rs`（无重建逻辑，见第 2 条）一致；托盘菜单名（「打开 LexiCode」「退出」）、测试计数（92 = 52 + 40）、单实例修复（`single_instance.rs` + `tray.rs` 的 `SHOW_REQUEST_MESSAGE`）与源码/实测一致；`docs/uia-research.md` 顶部已有基线快照说明（UIA 取词仍未实现）。本表无未决的文档差异。
+- 输入框：提示“输入单词、代码标识符，或粘贴一段要翻译的文本”；Enter 提交；按钮在 `pending` 时为“查询中…”并禁用，否则整句按“翻译”、词条按“解释”显示（输入为空/词条含中文文本时仍可用 `looks_like_text` 判断）。
+- 词条模式下输入框下方显示“拆分”chips（`term::split_identifier` 结果），用于提示标识符拆分；文本模式不显示。
+- “回答”行：简洁/详解分段选择（沿用 `style_sel`，提示“简洁更省 token；详解给出完整六段”）；切换且存在同词结果且非 `pending` 时会 `start_lookup(term, true)` 重查。
+- 操作按钮行：朗读（`LookupAction::Speak`，整句用 `result_term`，词条用 `spoken_form(result_term)`；`settings.tts_cache` 传入）、停止朗读（仅朗读中/始终显示可用）、加入生词本（有结果且非文本且 `!in_book`）、已在生词本（`in_book`，禁用/提示）、重新解释/重新翻译（有 `result_term` 且非 `pending`；`force=true`）、复制解释、从剪贴板取词（`PasteClipboard`）。
+- 请求中显示“模型思考中…”/“模型翻译中…”与 spinner；结果区先 `format_usage_line` 再 `render_markdown` 渲染；缓存命中时用量行标注缓存。
+- 无结果时显示“怎么用”及 3 条提示（选中/热键/输入框）与“默认使用 DeepSeek，第一次使用请先到「设置」填 API Key。”。
+- 操作反馈（中英双语）：朗读成功“正在朗读「{text}」”、停止“已停止朗读”、复制“解释已复制到剪贴板”/“结果已复制到剪贴板”、加入生词本成功“已加入生词本「{term}」”、从剪贴板取词为空“剪贴板里没有可查询的文本”等。
 
-### 9.3 测试现状
+### 7.3 生词本页（`wordbook_tab`，`app.rs:1687`）
 
-2026-12-20 00:16 实测（lead 00:18 同步）：`cargo test --locked` **92 passed（52 个单元测试 + 40 个集成测试）**；`cargo fmt`、`cargo clippy --all-targets -- -D warnings` 通过（exit 0）；`cargo build --release` 通过（release exe **11,807,744 B、mtime 2026-12-20 00:16:36**；构建/真机验证由 lead 并行进行）。本文作者未运行 `cargo`，仅用只读命令清点各文件 `#[test]` 数量并核对测试源码（00:16：单元 app 4 / autostart 2 / capture 6 / hotkey 9 / llm 7 / settings 3 / single_instance 1 / term 6 / wordbook 14 = 52；集成 regression 6 / settings 6 / term 10 / txt 6 / wordbook 12 = 40，另 `tests/tmp_txt_real.rs` 1 例为临时文件、不计入，00:09 复核已不在 `tests/`）。历史测试数不再逐项列出（见 `AGENTS.md` 变更记录）；当前为 92（52 + 40）。当前测试分布如下。
+- 顶部：搜索框（按 `term` 大小写不敏感子串过滤，`filter`）、条数“共 N 条”、操作按钮：导入 CSV / 导入 Anki / 导入 TXT、导出 CSV / 导出 Anki / 导出 TXT、停止朗读。
+- 导入：`rfd` 原生文件对话框；导入 CSV 过滤器只认 `csv`；导入 Anki/TXT 认 `txt`/`tsv`；导入后刷新列表；状态“已从 TXT 导入 N 条”等（CSV/Anki 有对应文案）。导出默认文件名 `lexicode-wordbook.csv`、`lexicode-anki.txt`、`lexicode-wordbook.txt`；成功状态“已导出 N 条到 …”；失败显示错误。
+- 每个词条行：词条名、更新时间/解释预览（`preview`）、查看（`WordbookAction::View` → 弹窗展示完整解释）、朗读（`spoken_form(term)`，带缓存开关）、删除（`confirm_delete`/确认后 `delete(id)`）、停止朗读；查看/删除等反馈走状态栏。删除/加入/导入/导出后刷新 `entries` 与缓存计数。
+- 列表来源：`self.entries`（`ensure_entries`/`reload_entries` 从 `wordbook.list()` 读取）；搜索在内存过滤。
 
-**单元测试（模块内 `#[cfg(test)]`，共 52）**
+### 7.4 设置页（`settings_tab`，`app.rs:1984`）
 
-| 模块 | 测试数 | 覆盖点 |
+整页可滚动，分为五区（`ui.separator()` 分隔）：
+
+1. **外观**：主题下拉（跟随系统/浅色/深色）、界面语言下拉（简体中文/English）；提示“保存设置后立即切换；主题选「跟随系统」时会随 Windows 深色/浅色模式自动切换”。
+2. **模型接口**：API Key（密码框 + 显示勾选）、Base URL、模型、`max_tokens` 滑杆 200–4000、`temperature` 滑杆 0.0–1.5、自动加入生词本、思考模式（“仅对 DeepSeek 官方接口生效；查词建议保持关闭”）、默认回答档位（简洁/详解，提示“简洁目标是 180–250 token；详解给完整六段”）、解释语言（8 种）、窗口（置顶/固定大小）、启动（开机自动启动（静默到托盘））；附窗口/托盘/自启说明。
+3. **朗读**：`tts_cache` 勾选（“缓存朗读音频…”）；说明关闭后即时朗读不写缓存、清除音频缓存只删 `<数据目录>/audio` 下 wav/mp3，不影响生词本。
+4. 操作行：保存设置、恢复默认、保存并测试连接（`testing` 时禁用）；保存成功/失败状态栏提示。
+5. **数据与热键**：数据目录（输入框 + 更改目录… + 恢复默认 + 打开目录，显示生效目录/来源/错误）、全局热键（输入框 + 应用 + 当前生效/无、语法说明、`hotkey_error` 红字）、热键冲突白名单（`conflict_text` + 说明“留空=只提示、绝不结束任何程序；填写后仅当在提示卡点「关闭它们并重试」并确认才结束白名单进程”）、设置文件/生词本路径展示（`settings_path()`、`wordbook_path_for(&draft)`）。
+6. **查询与缓存**：`refresh_stats` 后展示今日/累计查询次数与输出 token；查询缓存条数与“清除查询缓存”“清除音频缓存”按钮（仅清缓存，不动生词本）；提示“缓存只保存成功的解释（被截断的结果不缓存）；清缓存不影响生词本”；API Key 本地保存提示；环境变量 Key 提示（当 `draft.api_key == env_api_key()`）。
+
+热键切换交互：点击“应用” → `apply_hotkey` → `normalize_hotkey` 成功后 `switch_hotkey`（`try_switch_hotkey`：先注销旧键、注册新键；新键失败尝试恢复旧键并报错，见 §8.4）→ 成功写盘并更新 `hotkey_label`；失败保留旧键并显示 `hotkey_error`。热键提示卡上有“重试注册 / 更换热键（跳到设置页并提示）/ 关闭提示”，并在检测到白名单进程时提供“关闭它们并重试”（二次确认后 `terminate` 再重试）。
+
+### 7.5 热键提示卡与冲突白名单
+
+- 触发：启动时热键管理器初始化失败或注册失败（`hotkey.error` 非空 → `show_hotkey_prompt=true`）；换键失败（`apply_hotkey`）也会设置 `hotkey_error`（不一定自动弹卡，卡片显示条件为 `show_hotkey_prompt && current_hotkey.is_none()`）。
+- 卡片：错误详情（`hotkey_error` 或“热键 {label} 已被其它程序占用。”）；引导关闭占用程序后“重试注册”或换键；显示白名单检测到的运行中进程（`conflict_found`，格式 `name（PID n）`）；白名单非空但没检测到时提示“白名单（…）里没有检测到正在运行的进程。”；空列表时只提示、不结束任何进程。
+- “关闭它们并重试”：先切 `confirm_conflict_kill=true` 并显示“确认结束这些进程并重试注册？”；点“确认关闭”才调用 `conflict::terminate(&pids)`（只针对 `conflict_found` 中的 PID），随后 `retry_hotkey`；取消则不改任何进程。`retry_hotkey` 成功后清 `hotkey_error`/`show_hotkey_prompt`/`conflict_found` 并写盘；失败则刷新 `conflict_found` 并显示错误。
+- 启动时“热键管理器初始化失败”的重试：`try_switch_hotkey` 检测到 `manager == None` 会报“全局热键管理器初始化失败，无法注册热键（重启程序再试）”；即本次会话无法通过换键恢复，需要重启（待同步/已知限制，见 §9.3）。
+
+### 7.6 Markdown 简易渲染器（`app.rs:2888–3040`）
+
+- `preview(text, max_chars)` 生成列表/词条预览：折叠空白、截断加“…”。
+- `render_markdown(ui, text, lang)`：按行处理；仅识别：
+  - 标题行：`#`/`##`/`###`（去前缀后按级别设置字号/粗体）；
+  - 列表项：`- `、`* `、`• `（渲染为圆点/缩进；无序列表）；
+  - 行内：`**粗体**` 与 `` `代码` ``（`inline_segments`/`inline_ui` 按标记配对切换；代码用等宽/背景色）。
+  - 空行/普通行按普通段落绘制；`render_markdown` 不做完整 Markdown 解析，**不支持**表格、代码块（多行 ```）、链接、图片、有序列表、引用块、HTML、转义、嵌套列表/缩进层级等。
+- 因此提示词要求模型只用 `###` 标题与 `- ` 列表和少量行内 `**`/`` ` ``；模型若输出其它语法会按纯文本显示。未配对的行内标记会让该行后续状态翻转（已知限制）。
+
+### 7.7 主题（`src/theme.rs`）
+
+- `Theme { Auto, Light, Dark }`，`parse`（`auto`/`light`/`dark` 大小写不敏感，非法返回 `None`，调用方回退 `Auto`）；`Settings.theme` 默认 `"auto"`，保存后立即 `apply_theme`；`logic` 每帧 `sync_theme` 在 Auto 时检测系统明暗变化并重算。
+- 调色板（`theme.rs:97–120`）：
+  - 深色：window `#14161B`、panel `#1B1F27`、card `#232833`、border `#2E3643`、text `#E6EAF0`、muted `#8A93A3`、accent `#5B8CFF`、success `#3DD68C`、error `#FF6B6B`。
+  - 浅色：window `#F5F6F8`、panel/card `#FFFFFF`、border `#E2E6EC`、text `#1D2128`、muted `#6B7382`、accent `#3D6DFF`、success `#1F9D62`、error `#D64545`。
+- `resolve(theme, system_dark)`：Auto → `system_dark.unwrap_or(true)`（系统未知时回退深色），Light/Dark 固定；`detect_system_dark` 读 `RawInput::system_theme` / `Context::system_theme()`；`apply_theme` 设置 `fallback_theme = Dark`，同时装深/浅两套 visuals，`apply_style` 统一圆角/间距/字体，`set_theme(ThemePreference)`（Auto=System，Light/Dark 明确指定）；重复调用幂等；`build_visuals` 按调色板生成 `Visuals`（单测断言关键字段）；`card_frame(palette)` 提供卡片样式。
+- 应用：`build_visuals`、`apply_style`、`card_frame` 等被 `app.rs` 用于顶栏/卡片/输入/按钮等；`Theme::Auto` 下系统切换由 egui 自动生效（`sync_theme` 处理应用侧状态）。
+
+### 7.8 界面语言（`src/i18n.rs` / `app.rs`）
+
+- `Lang { ZhCn = "zh-CN", EnUs = "en-US" }`；`Lang::parse` 接受 `zh-CN`/`zh_cn`/`zh`、`en-US`/`en_us`/`en`；空/非法返回中文错误；`label()` 为“简体中文”/“English”；`is_en()`；`pick(zh, en)`；`app.rs` 的 `tr(lang, zh, en)` 用于带格式参数的文案。
+- 切换：设置页选择后保存，`save_settings` 立即 `self.lang = ...` 并重绘；`Lang` 也用于状态栏/卡片/页签/按钮/提示等。不是 key 表方案：所有文案在调用处内联双语，需要同时维护中英两套字符串；新增文案需在两处补齐。
+- 未本地化清单：`llm.rs` 的错误串（网络/超时/接口错误等）与校验文案为中文；`hotkey::describe_register_error` 的底层描述保留中文；托盘菜单、窗口标题（`LexiCode`）、`settings.json` 字段名、`wordbook.db` 内容/CSV/Anki/TXT 格式为英文/原样；数据目录相关错误部分由 `settings.rs` 生成中文（设置页直接显示）。英文界面下这些仍为中文或英文，属已知限制。
+- 主题与语言保存在 `settings.json`（`theme`、`ui_language`），不随数据目录迁移。
+
+---
+
+## 8. 系统集成
+
+### 8.1 系统托盘与关闭到托盘（`src/tray.rs` + `app.rs`）
+
+- `Tray::new(&ctx)` 在 UI 线程注册隐藏窗口类 `LexiCodeTray` 并创建隐藏窗口，`Shell_NotifyIconW` 添加图标（提示“LexiCode · AI 编程词典（单击打开，右键退出）”）；创建失败返回 `Err`，app 退化为“关闭即退出”且不会以隐藏状态启动（`start_hidden = start_hidden && tray.is_some()`）。
+- 左键/双击托盘图标 → `SHOW_REQUESTED` + repaint；右键菜单“打开 LexiCode”“退出” → 显示/退出；`SHOW_REQUEST_MESSAGE` 由托盘窗口过程转为显示请求；`logic` 中 `take_show_request()` → `show_window`；`take_quit_request()` → `allow_close=true` + `Close`。
+- 关闭拦截：`ctx.input(|i| i.viewport().close_requested())` 且 `!allow_close && tray.is_some()` → `CancelClose` + `hide_to_tray`（`Visible(false)` + `trim_working_set()`）；点托盘“退出”才真正退出；无托盘时关闭直接退出。
+- `Tray::drop`：`NIM_DELETE` 移图标 + `DestroyWindow`。
+- 已知限制：未处理 `WM_TASKBARCREATED`（Explorer 重启后图标不会自动重新添加）；`trim_working_set` 只是调用 `EmptyWorkingSet`，不保证内存立即回落；托盘窗口依赖 eframe/winit 的消息泵（逻辑线程即 UI 线程）。
+
+### 8.2 开机自启（`src/autostart.rs`）
+
+- 设置页“开机自动启动（静默到托盘）”对应 `Settings.start_with_windows`；保存设置时 `save_settings` 调 `autostart::sync(start_with_windows)`；失败只追加状态栏提示“；但开机启动设置失败：{e}”，不影响其它设置。
+- `enable()` 写 HKCU `Software\Microsoft\Windows\CurrentVersion\Run` 的 `LexiCode` 值，内容 `"<当前 exe 路径>" --minimized`（路径带引号；去掉 `\\?\` 前缀）；`disable()` 删除该值（不存在视为成功）；`is_enabled()` 查询值；`sync(want)` 根据 want 调 enable/disable；不需要管理员权限。
+- `main` 识别 `--minimized` 后 `start_hidden=true`（若托盘创建失败则不隐藏）。非 Windows：`is_enabled` false、`enable` 报错、`disable`/`sync` 优雅处理。
+
+### 8.3 单实例（`src/single_instance.rs`）
+
+- 命名互斥量 `Local\LexiCode.SingleInstance`（`Local\` 为当前登录会话命名空间）；`acquire()`：`CreateMutexW` 成功且 `GetLastError() != ERROR_ALREADY_EXISTS` → `Ok(Some(Guard))`；已存在 → `Ok(None)`；其它错误 `Err`。
+- 第二个进程：`activate_existing()`（最多等 5s）优先找托盘窗口（`LexiCodeTray`）并 Post `SHOW_REQUEST_MESSAGE`，走已有实例的正常“显示窗口”流程（恢复置前/取消最小化）；若找不到托盘窗口则按标题 `LexiCode` 找主窗口并恢复/置前；之后 `main` 直接返回，不打开窗口、不占托盘、不注册热键。
+- 首个实例的 `Guard` 活到 `main` 结束（进程退出释放互斥量）；同名互斥量被占用但旧进程尚未创建托盘/窗口的短暂窗口期，激活可能等满 5s 后放弃；跨登录会话/不同用户可各开一个实例（`Local\` 会话级）。
+- 单元测试：`same_mutex_is_exclusive_until_first_guard_drops`（Windows-only）。
+
+### 8.4 热键注册、切换与冲突处理
+
+- 启动：解析 `hotkey`（`normalize_hotkey`）→ `GlobalHotKeyManager::new()`（失败 `manager=None`）→ `register(HotkeySpec::to_hotkey())`（失败记录 `hotkey_error` 且 `current_hotkey=None`）；`HotkeyStartup` 传给 app；热键监听线程无条件启动。
+- 运行期切换（`switch_hotkey`/`apply_hotkey`/`retry_hotkey`）：`try_switch_hotkey`（`app.rs:2670`）：
+  - `manager == None` → 错误“全局热键管理器初始化失败，无法注册热键（重启程序再试）”，当前无热键；
+  - 先 `unregister(old)`（失败：保留 old 并报“注销旧热键 … 失败”），再 `register(new)`；
+  - 新键注册失败：尝试重新 `register(old)` 恢复旧键；成功则错误信息附“（已保留旧热键 …）”；旧键也失败则“旧热键 … 也没能恢复，请换一个组合再试”；返回仍然生效的 `Option<HotkeySpec>`。
+  - 成功后 app 更新 `current_hotkey`/`hotkey_label`，清除 `hotkey_error`/`show_hotkey_prompt`/`conflict_found`；`apply_hotkey` 会写盘，失败则提示且保留旧键（`settings.hotkey` 仍为旧值）。
+- 冲突提示与白名单：错误详情由 `hotkey::describe_register_error` 给出（含“已被其它程序占用”等，中文）；白名单解析/匹配/结束见 §7.5、`conflict.rs`；白名单默认空，空列表不调用 `terminate`；终止进程仅在用户确认后，且 `terminate` 只杀传入 PID、失败/权限不足返回错误。
+- 另：`retry_hotkey` 在失败后会 `refresh_conflict_processes`（读白名单列表 + `find_running`）更新提示卡；`retry_hotkey` 用当前设置的热键文本重试；成功时“全局热键已注册：{label}”并保存设置。
+
+### 8.5 朗读与音频缓存（`src/tts.rs`）
+
+- `Speaker`（`Arc<SpeechHandle>`）：`speak(text)` ≡ `speak_with_cache(text, true)`；`speak_with_cache(text, use_cache)` 空白文本直接 `Ok(())`；`stop()` 取消当前生成/播放；`SpeechHandle::drop` 在最后一个 clone 释放时 stop（退出不残留 PowerShell）。
+- `speak_with_cache` 串行（`speak_lock`），每次先停掉上一次播放/子进程并清 `cancelled`；`cache_plan(use_cache, cached_valid)`：
+  - `use_cache=false` → `DirectOnly`：PowerShell 即时朗读，不读写 WAV；
+  - `use_cache=true` 且 `is_valid_cached_wav(path)`（文件存在且 > 44 字节）→ `PlayCached`：`PlaySoundW` 异步播放，不启动 PowerShell；
+  - 否则 `Generate`：用 PowerShell 生成 WAV（10s 超时，10ms 轮询；`cancelled` 时放弃播放）→ 校验 >44 字节后 `PlayCached`；生成失败回退 `speak_direct`（不缓存）。
+- 缓存路径：`audio_cache_dir()` = `settings::audio_dir_for(&Settings::load())`（数据目录/audio）；`cache_key` = FNV-1a64(`"sapi-wav-v1"` + `\0` + voice + `\0` + trim(text))，voice = 含 CJK ? `zh-default` : `en-US`；`audio_cache_path` 用 `{:016x}.wav`；`clear_audio_cache` 先停本进程播放，删除缓存目录顶层的 `.wav`/`.mp3`（不递归），返回删除数；目录不存在 `Ok(0)`。
+- 进程：PowerShell 路径优先 `System32\WindowsPowerShell\v1.0\powershell.exe`，否则 PATH 的 `powershell.exe`；`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command <script>`；`CREATE_NO_WINDOW`（不闪控制台）；`stdin` 管道、`stdout`/`stderr` 丢弃；WAV 生成/朗读脚本见 `tts.rs:53–118`（英文用 en-US 语音、其它用默认语音；WAV 用 `System.Speech` 写文件，直接朗读用 `Speak`）。
+- 非 Windows：`Speaker` 仍可创建，`speak*` 返回“当前平台不支持 Windows 语音朗读”；`stop()` 无操作。
+- 已知限制：无 Edge TTS/MP3 生成（P2 未实现，缓存清理已兼容 `.mp3`）；无语速/语音选择；缓存键包含语音但若后续改语速/脚本需递增 `CACHE_KEY_DOMAIN`；WAV 校验只查 >44 字节，损坏文件在播放失败后删除并重生成；`Speaker::speak` 在 UI 线程调用，首次生成 WAV 可能同步等待（通常 <1s，异常时最多 10s 超时，期间 UI 可能阻塞——`speak_lock` 内同步生成）；停止按钮只在生成/播放期间有效。
+
+### 8.6 图标与构建脚本
+
+- `assets/make_icon.py`（Pillow）：1024 母版（蓝紫→天蓝渐变圆角方块 + 白色“A 文”）；产出 `assets/lexicode.ico`（16–256 多尺寸）、`lexicode-256.png`、`icon-64.rgba`。
+- `build.rs`：仅 Windows MSVC 生效；`assets/lexicode.ico` 变化触发重跑；用 `rc.exe`（PATH 或 Windows Kits）把 `1 ICON` 与 VERSIONINFO（产品名 LexiCode 等，`FileVersion`/`ProductVersion` 由 `CARGO_PKG_VERSION` 生成，当前 `0.2.0`）编成 `.res` 并 `cargo:rustc-link-arg-bins` 链接进 exe；找不到/失败输出 warning 并跳过（不阻断构建）。窗口图标在 `main.rs` 用 `include_bytes!("../assets/icon-64.rgba")` 传给 `ViewportBuilder::with_icon`。
+
+---
+
+## 9. 验证、限制与待同步
+
+### 9.1 已完成的自动验证（lead 11:59 报告）
+
+| 项 | 结果 | 来源 |
 | --- | --- | --- |
-| `src/llm.rs` | 7 | `build_user_prompt` 对标识符追加拆分推测、简单单词不追加；OpenAI 错误响应解析；缺少 API Key 时不发网络请求；`build_payload`：官方接口默认 `thinking.type = "disabled"`、`thinking = true` 时为 `"enabled"`、非官方端点（如 `https://dashscope.aliyuncs.com/compatible-mode/v1`）即使开启也不含 `thinking` 字段 |
-| `src/app.rs` | 4 | `clean_captured` 只保留首个非空行并按 200 字符截断；行内粗体/代码解析；`preview` 去掉标题标记并截断 |
-| `src/wordbook.rs` | 14 | upsert/find 大小写不敏感且不新增行；删除与列表顺序；CSV 往返；CSV 表头跳过与简单两列列表；Anki 往返（含 `<br>` 与换行）；CSV 往返不把时间戳拼进解释；CSV 数据行中的 `word`/`term` 不被当表头丢弃；Anki 保留 `#define`/`#include` 词条；Anki 导出转义 `term` 中的制表符/换行；TXT 块格式往返、TSV 双 tab、纯词表与注释、块格式首尾空行/文件头、重复词条覆盖与 CRLF |
-| `src/term.rs` | 6 | camelCase、缩写边界、snake/kebab、标点清理（含弯引号保留）、泛型尖括号（`keeps_generic_angle_brackets` 11 条断言）、朗读形式 |
-| `src/capture.rs` | 6 | `decide` 纯函数：选区→还原、无原剪贴板→不还原、无选区→沿用旧剪贴板且不还原、剪贴板被改但没读到文本→仍还原、剪贴板没动也没文本→不还原、`Captured` 字段 |
-| `src/hotkey.rs` | 9 | 默认键解析/往返、大小写/空格/修饰键顺序、Win 别名、字母/数字/功能键、空输入、至少一个修饰键、恰好一个主键、重复修饰键/未知部分/空部分、注册错误中文化 |
-| `src/settings.rs` | 3 | `for_disk` 只清掉等于环境变量的 Key；热键默认值与规范化；窗口偏好（`pinned`/`fixed_size`）默认关闭与往返 |
-| `src/single_instance.rs` | 1 | Windows-only：`same_mutex_is_exclusive_until_first_guard_drops` —— 用带进程 id 的独立互斥量名验证「第一个 `acquire_named` 拿到锁 → 第二个返回 `None` → `drop(first)` 后第三个又能拿到」；不触碰真实 `Local\LexiCode.SingleInstance` |
-| `src/autostart.rs` | 2 | `startup_command` 的引号与 `--minimized`；常量稳定 |
-| `src/tray.rs`、`src/tts.rs`、`src/main.rs` | 0 | 涉及系统 API/GUI/子进程，无单元测试；`tray`/`autostart`/`capture`/热键切换/窗口恢复/朗读等由真机记录覆盖，待后续自动化 |
+| `cargo fmt --check` | 通过 | lead 11:59 实测、12:14 复核 |
+| `cargo clippy --all-targets -- -D warnings` | 通过 | lead 11:59 实测、12:14 复核 |
+| `cargo test` | **157 passed = 117 单元（Windows）+ 40 集成** | lead 11:59 实测、12:14 复核；本文档按当前 `tests/**` 内 `#[test]` 复核为 40 集成 / 118 个单元测试标记（其中 `tts.rs` 1 个 `#[cfg(not(windows))]`，Windows 下 117） |
+| `cargo build --release` | 通过 | lead 12:13:20 重建；exe 12,114,944 B，mtime 2026-12-20 12:13:20；SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6` |
+| 单元测试分布 | app 5、autostart 2、capture 13、conflict 2、hotkey 9、i18n 6、llm 13、settings 5、single_instance 1、term 8、theme 13、tts 14（Windows 13）、uia 10、wordbook 17 | 源码 `#[test]` 计数 |
+| 集成测试分布 | regression 6、settings 6、term 10、txt 6、wordbook 12 | `tests/*.rs` 计数 |
+| 集成测试性质 | 离线；不启动 GUI、不访问网络；临时文件在系统临时目录（PID 命名）；不读写真实 `%APPDATA%`（settings 测试用临时路径/内存库） | 测试源码阅读 |
 
-**集成测试（`tests/`，通过 `lexicode` 库公开接口，共 40）**
+说明：以上构建/测试由 lead/Codex 执行；arch-docs 本任务**未运行** `cargo` 或 `git`，只读源码/测试/文档并做静态核对；测试数量与覆盖来自源码计数与 lead 报告，真实运行结果以 lead 改动为准。
 
-| 文件 | 用例数 | 覆盖点（依据测试函数名、源码阅读与 lead 报告；`regression_integration.rs` 已逐条阅读） |
+### 9.2 真机验证状态（截至 2026-12-20 12:14，来自 lead 复核）
+
+| 真机项 | 状态 | 备注 |
 | --- | --- | --- |
-| `tests/term_integration.rs` | 10 | `normalize_term` 的首尾空白/半角与全角标点清理、内部文本保留；`split_identifier` 的空输入/分隔符、camel/Pascal/snake/kebab、缩写边界、数字与混合分隔符、Unicode；`spoken_form`；`has_cjk` |
-| `tests/wordbook_integration.rs` | 12 | 内存库 upsert/find/count；`term` 去空白与原地更新；拒绝空词条；`list` 按更新时间排序；按 id/term 删除；文件库跨重开持久化；CSV 特殊字符往返、重复导入更新、表头跳过与多列拼接；Anki 往返、`import_anki_str` 注释/空行/`<br>`；导入导出路径不存在时报错 |
-| `tests/settings_integration.rs` | 6 | 默认值与文档一致；`has_api_key` 忽略纯空白 Key；`endpoint` 各种 `base_url` 形态；`settings.json` 往返及缺失/未知字段容忍（`Settings` 字面量含 `thinking`/`pinned`/`fixed_size`/`hotkey`/`start_with_windows` 等新字段）；数据路径位于应用目录下；热键标签为 `Ctrl+Alt+D` |
-| `tests/regression_integration.rs` | 6 | B-续3 新增（lead 21:26）：CSV 精确往返（含换行/逗号/引号/制表符、空解释、含逗号词条）；连续 3 次导入→再导出→导入后解释不变长；`word`/`term` 数据行保留；Anki 跳过 6 个元信息头（`#separator:`/`#html:`/`#columns:`/`#notetype:`/`#deck:`/`#tags:`）并保留 `#define`/`#include`（`<br>` 转换行）；`Settings.thinking` 默认 `false`、序列化显式含 `thinking: false`、`thinking=true` 往返；旧版无 `thinking` 的 `settings.json` 反序列化默认 `false`，仅含 `api_key` 时回落到默认值。只走公开 `lexicode::wordbook` / `lexicode::settings` API，不启 GUI、不读写 `%APPDATA%\LexiCode`，临时文件在 OS 临时目录并清理。 |
-| `tests/txt_integration.rs` | 6 | D-续4 新增：`desktop_style_tsv_file_imports_all_rows`（TSV `词条\t\t释义` 全量导入）、块格式往返保留 Markdown 与 `===` 样行、纯词表空解释、重复导入覆盖不重复、导出转义 `term` 中的制表符/换行、缺失文件报错；离线、临时文件在 OS 临时目录并清理 |
+| 设置页滚动/换行（长文案） | ✅ 已通过（11:58） | 设置页可滚动，说明文字换行正常 |
+| 真实整句翻译（翻译模式/文本结果） | ✅ 已通过（11:25） | 真实选中/输入整句翻译 |
+| 单实例（重复启动/托盘隐藏/最小化/`--minimized`） | ✅ 已通过（00:17–00:18） | 第二实例 exit 0、进程数 1、旧窗口恢复置前；`--minimized` 托盘启动后重复启动可显示主窗 |
+| TXT 导入导出（含桌面 `wordbook.txt` 82 条） | ✅ 已通过 | 导入/导出往返、标记行/`#` 词条；桌面文件解析 |
+| 托盘常驻 + 关闭到托盘 + 低占用 + 自启 | ✅ 已通过 | 关闭隐藏进程存活、托盘打开/退出、`EmptyWorkingSet` 内存下降、HKCU Run 临时测试 |
+| 热键取词（最小化/隐藏恢复、修饰键、UIA 回退 Ctrl+C） | ✅ 已通过（基础路径） | 最小化 + 热键恢复并取词；剪贴板还原/无选区提示；UIA 逐应用矩阵另见下 |
+| 热键可配置（改键/非法输入/占用回滚/旧键失效/重启保持） | ✅ 已通过 | 改 `Ctrl+Shift+F9` 等，旧键失效，失败回滚；依赖隔离 `%APPDATA%` |
+| 窗口置顶 / 固定大小 | ✅ 已通过 | 顶栏切换、保存生效、重启保持 |
+| 复制/朗读/停止朗读/剪贴板还原/泛型尖括号 | ✅ 已通过（v0.1.x） | 见 `CHANGELOG.md` / AGENTS 变更记录 |
+| 图标（桌面快捷方式/EXE/窗口图标） | ✅ 已通过 | 图标重做后快捷方式指向 exe 图标 |
+| 主题（深/浅/跟随系统） | ✅ 已通过（12:14 E2E） | `theme.rs` 13 单测；主题切换并持久化通过 |
+| 英文界面（`ui_language=en-US`） | ✅ 已通过（12:14 E2E） | `i18n.rs` 6 单测；English 界面通过；未本地化项见 §7.8 |
+| 简洁 / 详解 + usage 行 + `max_tokens` 档位 | ✅ 已通过（12:14 E2E） | `llm.rs` 13 单测；简洁/详解与 usage 通过 |
+| 查询缓存命中 / 清除 | ✅ 已通过（12:14 E2E） | `wordbook.rs` 缓存 3 单测；缓存命中 0 token、清除通过 |
+| 解释语言（8 种） | ✅ 已通过（12:14 E2E） | `explain_language=en-US` 通过；8 种全矩阵未逐项回填 |
+| TTS 音频缓存（首次生成/命中/关闭开关/清缓存） | ✅ 已通过（12:14 E2E） | `tts.rs` 14 单测（Windows 13）；WAV 缓存与停止通过；Edge TTS 未做 |
+| 数据目录迁移（更改目录/复制/目标已有 DB/环境变量覆盖/回滚） | ✅ 已通过（12:14 E2E） | 迁移与清除缓存通过；边界矩阵未逐项记录 |
+| 热键冲突提示卡 + 白名单关闭重试 | ✅ 已通过（12:14 E2E） | `conflict.rs` 2 单测；提示卡 + 白名单确认关闭 + 重试通过 |
+| UIA/热键取词 + 剪贴板恢复（逐应用矩阵：记事本/Chrome/VS Code/Word/Terminal 等） | ✅ 已通过（12:14 E2E，取词与剪贴板恢复） | `uia.rs` 10 单测（sanitize）+ `capture.rs` 13 单测（回退策略）；逐应用矩阵未逐项回填 |
+| CI / Release workflow（tag `v0.2.0`、`lexicode-v0.2.0-windows-x64.zip` + sha256） | ⏳ 待执行 | runner 未跑；`v0.2.0` tag 与 Release 由 lead 执行；CI/Release 工作流已有 |
+| 安装包 / 自动更新 / 代码签名 | ❌ 未实现 | 见 §9.3 |
 
-集成测试只通过 `lexicode` 库的公开接口调用，不依赖 GUI 或真实网络/LLM；`single_instance` 的命名互斥量互斥/释放由 1 个 Windows-only 单测覆盖，跨进程激活旧窗口/托盘消息/双开场景仍由真机记录覆盖；`tray`、`autostart` 的真实注册表写入、热键注册/切换/回滚、窗口恢复、剪贴板还原（真实 Win32 路径）、`tts`、`length` 截断警告、触发式 400/422 重试、`thinking=true` 与真实模型调用不在自动化测试覆盖范围内，需 A3/真机/联调验证。所有现有测试均不访问真实 LLM 或网络（`llm.rs` 的缺 Key 测试在 `validate` 阶段就返回错误；3 个 thinking 测试只调用 `build_payload` 构造 JSON，不发请求）。**`tests/tmp_txt_real.rs`（1 例，读用户桌面 `wordbook.txt`）是临时验证文件，已于 00:09 复核移除，不计入 92 个正式测试**（若保留会引入本机依赖，见 9.1）。
+### 9.3 已知限制与残余问题
+
+**提示词、生词本与查询**
+
+1. 后端错误（网络/超时/HTTP/解析等）与校验文案来自 `llm.rs`/`settings.rs`，为中文；英文界面下仍显示中文（`i18n` 无 key 表）。托盘菜单、窗口标题、热键冲突底层描述也保持中文。
+2. 输出依赖模型遵守 Markdown 约定，没有 JSON schema/`response_format`/结构化校验；渲染器只支持 `#`/`##`/`###` 标题、无序 `-`/`*`/`•` 列表、行内 `**bold**`/`` `code` ``（§7.6）；模型输出表格/代码块/链接等会按纯文本显示；未配对标记会导致该行后续样式翻转。
+3. 截断提示只在 `finish_reason == "length"` 时追加（“⚠️ 输出达到 max_tokens 上限…”）；模型以其它方式提前结束不提示。被截断的结果不写查询缓存，但 `auto_save` 开启且为非文本时仍会把带警告后缀的内容写入生词本。
+4. `max_tokens` 滑杆 200–4000、默认 800；简洁词条实际被 `clamp(1, 600)` 封顶（设置值 <600 时按设置值）；过小会空内容或截断；界面“简洁目标是 180–250 token”是提示而非硬目标。
+5. 查询缓存无 TTL/容量上限/LRU 淘汰/逐条命中展示（`hit_count` 入库但界面只显示总条数）；只能整体清除；“重新解释”会覆盖同键缓存并把 `hit_count` 清零；`PROMPT_VERSION` 变化会令全部旧缓存失效。缓存键不含 `temperature`（固定参数变更不会自动失效，改了需手动清或递增版本）。
+6. 生词本命中要求解释非空；空解释占位词条（TXT/CSV 导入的纯词表）会继续走缓存/LLM。`upsert` 会覆盖已有解释（自动保存/手动保存/导入都如此）；没有历史版本/撤销。
+7. 整句/文本模式：不写生词本、不读写查询缓存、不参与 `auto_save`、不占拆分 chips；`max_tokens` 用设置值；`llm` 上限 4000 字符、app 输入校验 2000 字符；热键/“从剪贴板取词”入口先 `clean_captured`（首行 + 200 字符），因此长段落需手动输入/粘贴到输入框；`looks_like_text` 是启发式，含中文句读或多段空白即按文本，短英文句子（如 “hello world”）会按文本，含空格的中文词/短语可能被当文本。
+8. `lookups` 只增不删、无清理/归档/导出；今日统计按本地时间前缀 `YYYY-MM-DD`；失败查询不记；缓存命中记 0 token；`record_lookup` 错误被忽略；`cache_hit_tokens` 仅入库不在统计接口返回。`lookup_cache` 清了不影响 `lookups` 与生词本。
+9. 查询状态机的窄竞态（源码层面）：`start_lookup` 在 `pending` 检查前就写 `self.input`，若 A 查询在途时用户提交 B 被 `pending` 拒绝，A 的 `Explained` 返回时会因 `term != 归一化(input)=B` 被丢弃，用户看不到 A 的结果且需重新提交；`poll_worker` 在过期校验前就 `pending=false`，过期结果可能提前清掉新查询的 pending（结果本身仍会被丢弃）。B-续3 已修“过期结果覆盖当前词条”，但上述边界仍存在（待后续加固）。
+10. `clean_captured` 截断 200 字符后才判断 `looks_like_text`；从剪贴板/热键来的一段带空格文本也会被截为 200 字符并进入文本模式（非整段）；文本模式不缓存，重复翻译同一句每次都请求模型（除非手动不重发）。
+
+**取词、热键与 UIA**
+
+11. 热键只在启动时注册；管理器初始化失败后本次会话无法重试（`try_switch_hotkey` 提示重启）；注册失败可重试/换键；没有自动重试/定时重试。监听线程无条件启动，但只有成功注册的热键会来事件。
+12. 冲突白名单只按 exe 文件名（小写补 `.exe`）匹配正在运行的进程，不校验完整路径/签名/发布者；`find_running` 仅快照当前进程；`terminate` 只按 PID 结束、可能因权限不足失败（返回“没有成功关闭任何进程…”）；空列表/未确认绝不结束进程；不会自动关闭占用热键的非白名单程序。
+13. UIA：只取 `GetSelection` 的首个 range（多选区/多 range 忽略其它）；只查焦点元素及最多 6 层祖先（不向下/全树搜索）；不配置 `IUIAutomation2` 的 provider 超时，只靠 500ms 预算 + in-flight 跳过；卡住的 worker 线程可能滞留到 provider 返回；UIA 成功路径不使用剪贴板、不发键，但 `Captured` 来源不区分 UIA/Ctrl+C（UI 只区分 Selection/Clipboard）；真实应用的兼容矩阵（记事本/Chrome/Edge/VS Code/Word/Terminal/Electron/Office）未在真机逐一覆盖，需按 `docs/uia-research.md` §4.3 清单补测。
+14. Ctrl+C 回退：等待修饰键释放最多 800ms + 30ms；序列变化后 400ms / 未变化 120ms 读取；剪贴板还原只支持纯文本（图片/富文本/文件列表不还原），且仅当序列变化且原文本非空；剪贴板历史/云同步仍可能留下记录；无选区但旧剪贴板非空 → 沿用旧剪贴板并标注 `Clipboard`（属于产品取舍）；管理员/提权窗口、安全桌面、UIPI 场景失败；终端无选区时 Ctrl+C 可能误中断前台命令；慢应用/大选区可能超出预算失败。
+15. 取词与 UIA 的边界：UIA 清洗拒绝 ≥3 行或 >2000 字符的选区（回退 Ctrl+C 后再被 `clean_captured` 取首行 + 200 字符）；`sanitize_selection` 对含非空白控制字符的选区直接拒绝；`SendInput`/`GetAsyncKeyState` 仅在 Windows 实现，非 Windows 取词不可用。
+16. 多行选区/整句通过热键取词不可得（只取首行），与文本翻译的输入框路径不同；这是热键入口的已知取舍。
+
+**数据、设置与集成**
+
+17. 单实例：`Local\` 互斥量按登录会话；同一用户多会话/不同用户可各开一个；`activate_existing` 最多等 5s，优先 Post 托盘窗口、兜底按标题 `LexiCode` 找窗（标题被改/本地化时兜底失效）；互斥量创建失败时继续启动（可能多开）；无跨会话激活。
+18. 数据目录：`LEXICODE_DATA_DIR` 与 `settings.data_dir` 必须是绝对路径；非法时设置页红字报错、运行入口回退默认；`settings.json` 固定在 `%APPDATA%\LexiCode`；迁移不删旧目录、目标已有 `wordbook.db` 直接沿用不合并、`audio/` 复制失败不阻断、迁移在 UI 线程同步执行（大库会卡）；迁移成功后若写 settings 失败，设置文件与运行中状态可能暂不一致（状态栏报错）。`audio_cache_dir()` 每次按磁盘上的 `Settings::load()` 解析，因此在“保存设置”落盘后才切到新目录。
+19. SQLite：`COLLATE NOCASE` 仅 ASCII；无 schema 版本/迁移、无显式 WAL/同步配置、无导入事务（失败可能部分写入）；单连接仅在 UI 线程；时间戳本地秒级；迁移前 `wal_checkpoint(TRUNCATE)` 只是尽力；`lookup_cache` 无清理策略；`lookups` 无清理。
+20. CSV/Anki/TXT 的启发式边界见 §5.4–§5.6：`is_own_export_row` 可能误判外部 4+ 列 CSV；Anki 仅识别 6 个元信息前缀、`<br>` 字面量往返会变换行、其它 HTML 不解析；TXT 纯词表无多行解释、`trim` 丢失首尾空白；导入均无事务。
+21. 主题/i18n：`Theme::Auto` 依赖 egui `ThemePreference::System` 与系统主题检测（检测不到时回退深色）；主题/语言保存后立即生效，但未保存的 draft 不会预览；英文界面未覆盖后端错误、托盘菜单/窗口标题、`describe_register_error` 等；无 key 表/翻译工作流，新增文案要手工补齐中英。
+22. 托盘/自启：未处理 `WM_TASKBARCREATED`（Explorer 重启后图标不自动恢复）；托盘创建失败则无托盘（关闭即退出、`--minimized` 不隐藏）；`EmptyWorkingSet` 只是提示系统回收，不保证内存立即下降；自启只写 HKCU Run（无计划任务/服务/提权），`is_enabled` 是只读检查，不自动修复被手工删掉的值；`sync` 只在保存设置时调用。
+23. UIA 能力缓存、每应用策略、`IUIAutomation2` 超时、`WM_TASKBARCREATED`、Edge TTS（MP3）、安装包/自动更新/代码签名、按 exe 路径/签名的冲突白名单、配置版本迁移、查询缓存 TTL、`lookups` 清理、流式输出（当前恒 `stream:false`）均未实现。
+24. 构建/发布：`Cargo.toml` 版本 0.2.0，`build.rs` VERSIONINFO 的 FileVersion/ProductVersion 已核对为 0.2.0；`v0.2.0` tag、GitHub Release 与提交推送由 lead 执行（以 lead 记录为准）；CI/Release workflow 未在 runner 实跑；release exe 为本地构建产物（12,114,944 B，SHA-256 见 §9.1）；未做安装包/签名，分发时可能触发 SmartScreen 提示。
+
+### 9.4 文档同步范围与待同步项
+
+- 本次（B-续6，12:04–12:10，12:16 按 lead 12:14 复核更新）只更新：`docs/ARCHITECTURE.md`、`docs/PROMPT.md`、`docs/roadmap-v0.2.md`、`docs/issues-from-dsh.md`、`docs/uia-research.md`（仅补 0.2 落地状态）。未改 `README.md`/`CHANGELOG.md`/`CONTRIBUTING.md`/`src/**`/`tests/**`/`Cargo.toml`/`docs/分工详情单.md`/`AGENTS.md`。
+- **待同步**：`AGENTS.md` 顶部“当前进度”与变更记录、`docs/分工详情单.md` 中的旧任务状态和数字由 lead 维护/更新，可能仍停在旧版本；`README.md`/`CHANGELOG.md`/`CONTRIBUTING.md` 由 readme-docs 同步，不在本文档范围。
+- **待同步/不确定**：真机项以 lead 12:14 E2E 通过记录为准（逐应用 UIA 矩阵与边界用例未逐项回填）；若 lead/Codex 在本文件同步后继续改 `src/**`，行号与行为描述需再同步；`docs/uia-research.md` 的 §1、§2、§4 仍是 0.1 基线的调研/预测，只有 §0.2/§3.5 追加了 0.2 落地说明，未整体重写。
+- 测试计数口径：`tts.rs` 共 14 个 `#[test]`，其中 1 个为 `#[cfg(not(windows))]`，Windows 上实际运行 13 个；因此 `#[test]` 标记总数 118 = Windows 实际运行单元 117 + 该非 Windows 测试 1；加集成 40 = 157。跨平台口径以 `cargo test` 输出为准。
+- 行号来自 2026-12-20 12:03–12:06 的源码读取；此后 `build.rs` 的 VERSIONINFO 版本改为读取 `CARGO_PKG_VERSION`（当前 0.2.0，lead 已核对 FileVersion/ProductVersion），`src/**` 未再变；若再有改动以最新源码为准。
+
+---
+
+*本文件由 arch-docs 维护；修改 `src/**` 后请同步更新本文件、`docs/roadmap-v0.2.md`、`docs/PROMPT.md` 与 `CHANGELOG.md`。*

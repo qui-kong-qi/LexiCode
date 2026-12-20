@@ -2,13 +2,16 @@
 
 use crate::autostart;
 use crate::capture::{self, CaptureSource};
+use crate::conflict;
 use crate::hotkey::{self, HotkeySpec};
-use crate::llm;
-use crate::settings::{self, Settings};
+use crate::i18n::Lang;
+use crate::llm::{self, Explanation};
+use crate::settings::{self, AnswerStyle, Settings};
 use crate::term::{looks_like_text, normalize_term, split_identifier, spoken_form};
+use crate::theme::{self, Theme};
 use crate::tray;
 use crate::tts::Speaker;
-use crate::wordbook::{WordEntry, Wordbook};
+use crate::wordbook::{LookupStats, WordEntry, Wordbook};
 
 use eframe::egui;
 use global_hotkey::GlobalHotKeyManager;
@@ -26,7 +29,9 @@ enum WorkerMsg {
     },
     Explained {
         term: String,
-        outcome: Result<String, String>,
+        style: AnswerStyle,
+        text_mode: bool,
+        outcome: Result<Explanation, String>,
     },
     Pinged {
         outcome: Result<(), String>,
@@ -114,6 +119,13 @@ pub struct LexiCodeApp {
     pending: bool,
     testing: bool,
     status: Status,
+    /// 查词页当前选择的回答档位（临时切换，不改设置里的默认档位）。
+    style_sel: AnswerStyle,
+    /// 当前结果的档位 / token 用量 / 是否来自缓存 / 是否整句翻译。
+    result_style: AnswerStyle,
+    result_usage: Option<llm::Usage>,
+    result_cached: bool,
+    result_is_text: bool,
 
     entries: Vec<WordEntry>,
     entries_loaded: bool,
@@ -121,10 +133,29 @@ pub struct LexiCodeApp {
 
     draft: Settings,
     show_key: bool,
+    /// 设置页「热键冲突白名单」输入框（逗号分隔；保存时规范化为 `Settings.conflict_processes`）。
+    conflict_text: String,
+    /// 启动/重试注册失败时，白名单里当前正在运行的进程。
+    conflict_found: Vec<(String, u32)>,
+    /// 「关闭它们并重试」的二次确认状态。
+    confirm_conflict_kill: bool,
+    /// 启动时热键注册失败的提示卡是否显示。
+    show_hotkey_prompt: bool,
+    /// 设置页「查询与缓存」统计（进入设置页时按需刷新）。
+    stats: LookupStats,
+    cache_entries: i64,
+    stats_loaded: bool,
 
     /// 上一次发给视口的窗口偏好，只在变化时发 ViewportCommand。
     applied_pinned: bool,
     applied_fixed_size: bool,
+
+    /// 界面语言（D-续3）：保存设置后立即生效。
+    lang: Lang,
+    /// 用户选择的主题（C-续1）：保存设置后立即生效。
+    theme: Theme,
+    /// 上一次实际应用的主题明暗（`None` = 尚未应用）；Auto 跟随系统切换时据此重刷配色。
+    applied_dark: Option<bool>,
 
     /// 全局热键管理器：必须在主线程创建并一直活着，所以由界面持有（运行期改键也用它）。
     hotkey_manager: Option<GlobalHotKeyManager>,
@@ -149,26 +180,47 @@ impl LexiCodeApp {
         hotkey: HotkeyStartup,
         start_hidden: bool,
     ) -> Self {
-        configure_style(&cc.egui_ctx);
-
         let settings = Settings::load();
+        // 主题与界面语言（C-续1 / D-续3）：`Settings::load()` 已把非法值规范化，这里再兜底。
+        let theme_mode = Theme::parse(&settings.theme).unwrap_or(Theme::Auto);
+        let lang = Lang::parse(&settings.ui_language).unwrap_or(Lang::ZhCn);
+        // 应用主题（`theme::apply_theme` 内部会调 `theme::apply_style`，旧的 `configure_style` 已删除）。
+        theme::apply_theme(&cc.egui_ctx, theme_mode);
+        let applied_dark = Some(theme::resolve(
+            theme_mode,
+            theme::detect_system_dark(&cc.egui_ctx),
+        ));
+
+        let style_sel = settings.answer_style;
+        let conflict_text = settings.conflict_processes.join(", ");
+        let hotkey_prompt = hotkey.error.is_some();
         let mut status = Status::default();
-        let wordbook = match Wordbook::open(&settings::wordbook_path()) {
+        let wordbook_path = settings::wordbook_path_for(&settings);
+        let wordbook = match Wordbook::open(&wordbook_path) {
             Ok(wb) => wb,
             Err(e) => {
-                status = Status::error(format!(
-                    "无法打开生词本（{}），本次会话使用临时内存库：{e}",
-                    settings::wordbook_path().display()
+                status = Status::error(tr(
+                    lang,
+                    format!(
+                        "无法打开生词本（{}），本次会话使用临时内存库：{e}",
+                        wordbook_path.display()
+                    ),
+                    format!(
+                        "Failed to open the word book ({}); using a temporary in-memory database for this session: {e}",
+                        wordbook_path.display()
+                    ),
                 ));
-                Wordbook::open_in_memory().expect("无法创建内存数据库")
+                Wordbook::open_in_memory().unwrap_or_else(|_| {
+                    panic!(
+                        "{}",
+                        lang.pick(
+                            "无法创建内存数据库",
+                            "failed to create the in-memory database"
+                        )
+                    )
+                })
             }
         };
-
-        if status.text.is_empty() {
-            if let Some(err) = &hotkey.error {
-                status = Status::error(err.clone());
-            }
-        }
 
         let (tx, rx) = channel();
 
@@ -221,12 +273,27 @@ impl LexiCodeApp {
             pending: false,
             testing: false,
             status,
+            style_sel,
+            result_style: style_sel,
+            result_usage: None,
+            result_cached: false,
+            result_is_text: false,
             entries: Vec::new(),
             entries_loaded: false,
             filter: String::new(),
             show_key: false,
+            conflict_text,
+            conflict_found: Vec::new(),
+            confirm_conflict_kill: false,
+            show_hotkey_prompt: hotkey_prompt,
+            stats: LookupStats::default(),
+            cache_entries: 0,
+            stats_loaded: false,
             applied_pinned: startup_pinned,
             applied_fixed_size: startup_fixed_size,
+            lang,
+            theme: theme_mode,
+            applied_dark,
             hotkey_manager: hotkey.manager,
             current_hotkey: hotkey.registered,
             hotkey_label: hotkey.label,
@@ -236,6 +303,7 @@ impl LexiCodeApp {
             start_hidden,
         };
         app.ensure_entries();
+        app.refresh_conflict_processes();
         app
     }
 
@@ -251,7 +319,44 @@ impl LexiCodeApp {
     fn reload_entries(&mut self) {
         match self.wordbook.list() {
             Ok(list) => self.entries = list,
-            Err(e) => self.status = Status::error(format!("读取生词本失败：{e}")),
+            Err(e) => {
+                self.status = Status::error(tr(
+                    self.lang,
+                    format!("读取生词本失败：{e}"),
+                    format!("Failed to read the word book: {e}"),
+                ))
+            }
+        }
+    }
+
+    /// 设置页的查询统计与缓存条数：进入设置页时按需刷新（写库失败时保持旧值，不打扰用户）。
+    fn refresh_stats(&mut self) {
+        if !self.stats_loaded {
+            self.stats_loaded = true;
+            self.stats = self.wordbook.lookup_stats().unwrap_or_default();
+            self.cache_entries = self.wordbook.cache_count().unwrap_or(0);
+        }
+    }
+
+    /// 启动/重试注册失败时，看看白名单里有哪些进程正在运行（用于提示卡与确认关闭）。
+    fn refresh_conflict_processes(&mut self) {
+        self.conflict_found =
+            if self.current_hotkey.is_none() && !self.settings.conflict_processes.is_empty() {
+                conflict::find_running(&self.settings.conflict_processes)
+            } else {
+                Vec::new()
+            };
+    }
+
+    /// 每帧按当前主题与系统明暗重算实际深/浅色；变化时重新应用主题（Auto 跟随系统切换）。
+    ///
+    /// `theme::apply_theme` 会把深浅两套配色一起装进 egui 并设置 `ThemePreference`；
+    /// 这里额外记住上次的明暗，保证 `Auto` 在系统切换后即使 egui 状态被重置也能重刷。
+    fn sync_theme(&mut self, ctx: &egui::Context) {
+        let dark = theme::resolve(self.theme, theme::detect_system_dark(ctx));
+        if self.applied_dark != Some(dark) {
+            theme::apply_theme(ctx, self.theme);
+            self.applied_dark = Some(dark);
         }
     }
 
@@ -306,22 +411,38 @@ impl LexiCodeApp {
 
     /// 顶栏「置顶」按钮：立刻切换并写盘，同时把 `draft` 对齐，免得设置页保存时又改回去。
     fn toggle_pinned(&mut self) {
+        let lang = self.lang;
         let pinned = !self.settings.pinned;
         self.settings.pinned = pinned;
         self.draft.pinned = pinned;
         match self.settings.save() {
             Ok(()) => {
-                self.status = Status::info(if pinned {
-                    "已置顶窗口：始终显示在其他窗口之上"
-                } else {
-                    "已取消置顶"
-                })
+                self.status = Status::info(lang.pick(
+                    if pinned {
+                        "已置顶窗口：始终显示在其他窗口之上"
+                    } else {
+                        "已取消置顶"
+                    },
+                    if pinned {
+                        "Window pinned: it now stays above other windows"
+                    } else {
+                        "Window unpinned"
+                    },
+                ))
             }
-            Err(e) => self.status = Status::error(format!("保存设置失败：{e}")),
+            Err(e) => {
+                self.status = Status::error(tr(
+                    lang,
+                    format!("保存设置失败：{e}"),
+                    format!("Failed to save settings: {e}"),
+                ))
+            }
         }
     }
 
-    fn save_settings(&mut self) {
+    /// 保存设置页的改动；保存成功后立刻应用主题与界面语言（`ctx` 用于重刷 egui 样式）。
+    fn save_settings(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         self.draft.api_key = self.draft.api_key.trim().to_string();
         self.draft.base_url = self.draft.base_url.trim().to_string();
         self.draft.model = self.draft.model.trim().to_string();
@@ -331,6 +452,59 @@ impl LexiCodeApp {
         if self.draft.model.is_empty() {
             self.draft.model = settings::DEFAULT_MODEL.to_string();
         }
+        // 外观（C-续1 / D-续3）：下拉框理论上传不出非法值，这里仍做校验并规范化。
+        let theme_text = self.draft.theme.trim().to_string();
+        let next_theme = match Theme::parse(&theme_text) {
+            Ok(theme) => theme,
+            Err(e) => {
+                self.status = Status::error(tr(
+                    lang,
+                    format!("主题无效：{e}"),
+                    format!("Invalid theme: {theme_text}"),
+                ));
+                return;
+            }
+        };
+        self.draft.theme = next_theme.as_str().to_string();
+        let ui_language_text = self.draft.ui_language.trim().to_string();
+        let next_lang = match Lang::parse(&ui_language_text) {
+            Ok(lang) => lang,
+            Err(e) => {
+                self.status = Status::error(tr(
+                    lang,
+                    format!("界面语言无效：{e}"),
+                    format!("Invalid interface language: {ui_language_text}"),
+                ));
+                return;
+            }
+        };
+        self.draft.ui_language = next_lang.as_str().to_string();
+        // 解释语言只接受白名单里的代码（下拉框理论上选不出别的，防手改配置）。
+        let language = self.draft.explain_language.trim().to_string();
+        if !settings::EXPLAIN_LANGUAGES
+            .iter()
+            .any(|(code, _)| *code == language)
+        {
+            self.status = Status::error(tr(
+                lang,
+                format!("解释语言无效：{language}"),
+                format!("Invalid explanation language: {language}"),
+            ));
+            return;
+        }
+        self.draft.explain_language = language;
+        // 热键冲突白名单（逗号 / 分号 / 换行分隔；保存时规范化为小写 exe 名）。
+        self.draft.conflict_processes = conflict::normalize_process_names(&self.conflict_text);
+        self.conflict_text = self.draft.conflict_processes.join(", ");
+        // 数据目录：先校验（避免热键切一半才发现目录不可用），最后再迁移数据库。
+        self.draft.data_dir = self.draft.data_dir.trim().to_string();
+        let target_dir = match settings::resolve_data_dir(&self.draft) {
+            Ok(resolved) => resolved.dir,
+            Err(e) => {
+                self.status = Status::error(e);
+                return;
+            }
+        };
         // 热键输入框改过但还没点「应用」的话，这里顺手应用；切不过去就不保存，
         // 免得把没生效的组合写进 settings.json。
         match hotkey::normalize_hotkey(&self.draft.hotkey) {
@@ -338,30 +512,188 @@ impl LexiCodeApp {
                 let label = spec.display();
                 if label != self.hotkey_label {
                     if let Err(msg) = self.switch_hotkey(spec) {
-                        self.status = Status::error(format!("{msg}；其它设置未保存"));
+                        self.status = Status::error(tr(
+                            lang,
+                            format!("{msg}；其它设置未保存"),
+                            format!("{msg}; other settings were not saved"),
+                        ));
                         return;
                     }
                 }
                 self.draft.hotkey = label;
             }
             Err(e) => {
-                self.status = Status::error(format!("热键无效：{e}；请改正后再保存"));
+                self.status = Status::error(tr(
+                    lang,
+                    format!("热键无效：{e}；请改正后再保存"),
+                    format!("Invalid hotkey: {e}; please fix it before saving"),
+                ));
                 return;
             }
         }
+        // 切数据目录：必要时校验/复制/重开数据库；失败就不保存设置（保留旧目录现状）。
+        let dir_note = match self.migrate_data_dir(&target_dir) {
+            Ok(note) => note,
+            Err(e) => {
+                self.status = Status::error(e);
+                return;
+            }
+        };
         self.settings = self.draft.clone();
         match self.settings.save() {
             Ok(()) => {
+                // 主题与界面语言立刻生效（不用等下次启动）；保存失败时维持旧外观。
+                self.theme = next_theme;
+                self.lang = next_lang;
+                theme::apply_theme(ctx, self.theme);
+                self.applied_dark =
+                    Some(theme::resolve(self.theme, theme::detect_system_dark(ctx)));
                 let autostart_note = match autostart::sync(self.settings.start_with_windows) {
                     Ok(()) => String::new(),
-                    Err(e) => format!("；但开机启动设置失败：{e}"),
+                    Err(e) => tr(
+                        next_lang,
+                        format!("；但开机启动设置失败：{e}"),
+                        format!("; but updating start-with-Windows failed: {e}"),
+                    ),
                 };
-                self.status = Status::info(format!(
-                    "设置已保存到 {}{autostart_note}",
-                    settings::settings_path().display()
+                let dir_note = match dir_note {
+                    Some(note) => {
+                        let sep = if next_lang.is_en() { "; " } else { "；" };
+                        format!("{sep}{}", data_dir_note_text(note, next_lang))
+                    }
+                    None => String::new(),
+                };
+                self.status = Status::info(tr(
+                    next_lang,
+                    format!(
+                        "设置已保存到 {}{autostart_note}{dir_note}",
+                        settings::settings_path().display()
+                    ),
+                    format!(
+                        "Settings saved to {}{autostart_note}{dir_note}",
+                        settings::settings_path().display()
+                    ),
+                ));
+                self.refresh_conflict_processes();
+                if self.current_hotkey.is_none() {
+                    self.show_hotkey_prompt = true;
+                }
+            }
+            Err(e) => {
+                self.status = Status::error(tr(
+                    lang,
+                    format!("保存设置失败：{e}"),
+                    format!("Failed to save settings: {e}"),
                 ))
             }
-            Err(e) => self.status = Status::error(format!("保存设置失败：{e}")),
+        }
+    }
+
+    /// 把数据目录切到 `target`（D-续1）：无变化直接返回；否则校验可写、按需复制生词本与音频
+    /// 缓存、重开数据库。成功返回说明枚举（`None` = 没动），失败返回错误且尽量保持旧库可用。
+    fn migrate_data_dir(
+        &mut self,
+        target: &std::path::Path,
+    ) -> Result<Option<DataDirNote>, String> {
+        let lang = self.lang;
+        let current_dir = settings::data_dir_or_default(&self.settings);
+        if target == current_dir {
+            return Ok(None);
+        }
+        std::fs::create_dir_all(target).map_err(|e| {
+            tr(
+                lang,
+                format!("创建数据目录失败（{}）：{e}", target.display()),
+                format!(
+                    "Failed to create the data directory ({}): {e}",
+                    target.display()
+                ),
+            )
+        })?;
+        // 可写性检查：目标目录可能是只读盘 / 无权限。
+        let probe = target.join(format!(".lexicode-write-test-{}", std::process::id()));
+        std::fs::write(&probe, b"ok").map_err(|e| {
+            tr(
+                lang,
+                format!("数据目录不可写（{}）：{e}", target.display()),
+                format!(
+                    "The data directory is not writable ({}): {e}",
+                    target.display()
+                ),
+            )
+        })?;
+        let _ = std::fs::remove_file(&probe);
+
+        let current_db = current_dir.join("wordbook.db");
+        let target_db = target.join("wordbook.db");
+        let note = if target_db.exists() {
+            DataDirNote::ExistingTarget
+        } else if current_db.exists() {
+            // 先 checkpoint 把 WAL 并回主库，再复制 db / wal，保证副本完整。
+            let _ = self.wordbook.checkpoint();
+            std::fs::copy(&current_db, &target_db).map_err(|e| {
+                tr(
+                    lang,
+                    format!("复制生词本失败：{e}"),
+                    format!("Failed to copy the word book: {e}"),
+                )
+            })?;
+            for suffix in ["-wal", "-shm"] {
+                let src = current_dir.join(format!("wordbook.db{suffix}"));
+                if src.exists() {
+                    let dst = target.join(format!("wordbook.db{suffix}"));
+                    let _ = std::fs::copy(&src, &dst);
+                }
+            }
+            // 音频缓存是纯派生数据：尽力复制，失败不阻断迁移。
+            let audio_from = current_dir.join("audio");
+            let audio_to = target.join("audio");
+            if audio_from.is_dir() {
+                let _ = std::fs::create_dir_all(&audio_to);
+                if let Ok(entries) = std::fs::read_dir(&audio_from) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_file() {
+                            if let Some(name) = path.file_name() {
+                                let _ = std::fs::copy(&path, audio_to.join(name));
+                            }
+                        }
+                    }
+                }
+            }
+            DataDirNote::Copied
+        } else {
+            DataDirNote::Created
+        };
+
+        match Wordbook::open(&target_db) {
+            Ok(wb) => {
+                self.wordbook = wb;
+                self.entries_loaded = false;
+                self.ensure_entries();
+                self.stats_loaded = false;
+                Ok(Some(note))
+            }
+            Err(e) => {
+                // 打开失败：尽量回到原目录，避免本次会话数据断掉。
+                if let Ok(old) = Wordbook::open(&current_db) {
+                    self.wordbook = old;
+                    self.entries_loaded = false;
+                    self.ensure_entries();
+                    self.stats_loaded = false;
+                }
+                Err(tr(
+                    lang,
+                    format!(
+                        "打开新数据目录的生词本失败（{}）：{e}；已保留原目录",
+                        target_db.display()
+                    ),
+                    format!(
+                        "Failed to open the word book in the new data directory ({}): {e}; kept the original directory",
+                        target_db.display()
+                    ),
+                ))
+            }
         }
     }
 
@@ -374,14 +706,18 @@ impl LexiCodeApp {
         if self.current_hotkey == Some(spec) {
             self.hotkey_label = label.clone();
             self.hotkey_error = None;
+            self.show_hotkey_prompt = false;
+            self.conflict_found.clear();
             return Ok(label);
         }
         let old = self.current_hotkey;
-        match try_switch_hotkey(self.hotkey_manager.as_ref(), old, spec) {
+        match try_switch_hotkey(self.hotkey_manager.as_ref(), old, spec, self.lang) {
             Ok(()) => {
                 self.current_hotkey = Some(spec);
                 self.hotkey_label = label.clone();
                 self.hotkey_error = None;
+                self.show_hotkey_prompt = false;
+                self.conflict_found.clear();
                 Ok(label)
             }
             Err((msg, still)) => {
@@ -394,10 +730,15 @@ impl LexiCodeApp {
 
     /// 设置页「应用」按钮：校验输入 → 切换热键 → 成功则写盘。
     fn apply_hotkey(&mut self) {
+        let lang = self.lang;
         let spec = match hotkey::normalize_hotkey(&self.draft.hotkey) {
             Ok(spec) => spec,
             Err(e) => {
-                self.status = Status::error(format!("热键无效：{e}"));
+                self.status = Status::error(tr(
+                    lang,
+                    format!("热键无效：{e}"),
+                    format!("Invalid hotkey: {e}"),
+                ));
                 return;
             }
         };
@@ -406,10 +747,21 @@ impl LexiCodeApp {
                 self.draft.hotkey = label.clone();
                 self.settings.hotkey = label.clone();
                 match self.settings.save() {
-                    Ok(()) => self.status = Status::info(format!("全局热键已改为 {label}")),
+                    Ok(()) => {
+                        self.status = Status::info(tr(
+                            lang,
+                            format!("全局热键已改为 {label}"),
+                            format!("Global hotkey changed to {label}"),
+                        ))
+                    }
                     Err(e) => {
-                        self.status =
-                            Status::error(format!("全局热键已改为 {label}，但保存设置失败：{e}"))
+                        self.status = Status::error(tr(
+                            lang,
+                            format!("全局热键已改为 {label}，但保存设置失败：{e}"),
+                            format!(
+                                "Global hotkey changed to {label}, but saving settings failed: {e}"
+                            ),
+                        ))
                     }
                 }
             }
@@ -417,12 +769,200 @@ impl LexiCodeApp {
         }
     }
 
+    /// 提示卡「重试注册」：用当前热键再注册一次；成功则关提示卡并写盘。
+    fn retry_hotkey(&mut self) {
+        let lang = self.lang;
+        let spec = match hotkey::normalize_hotkey(&self.hotkey_label) {
+            Ok(spec) => spec,
+            Err(_) => match hotkey::normalize_hotkey(&self.settings.hotkey) {
+                Ok(spec) => spec,
+                Err(e) => {
+                    self.status = Status::error(tr(
+                        lang,
+                        format!("热键无效：{e}"),
+                        format!("Invalid hotkey: {e}"),
+                    ));
+                    return;
+                }
+            },
+        };
+        match self.switch_hotkey(spec) {
+            Ok(label) => {
+                self.settings.hotkey = label.clone();
+                self.draft.hotkey = label.clone();
+                self.status = Status::info(tr(
+                    lang,
+                    format!("全局热键已注册：{label}"),
+                    format!("Global hotkey registered: {label}"),
+                ));
+                let _ = self.settings.save();
+            }
+            Err(_) => {
+                self.refresh_conflict_processes();
+                let label = self.hotkey_label.clone();
+                self.status = Status::error(tr(
+                    lang,
+                    format!("热键 {label} 仍不可用，请查看窗口顶部的提示卡"),
+                    format!("Hotkey {label} is still unavailable; see the notice at the top of the window"),
+                ));
+            }
+        }
+    }
+
+    /// 热键注册失败时显示在窗口顶部的提示卡（C-续4）：重试 / 换键 / 关闭提示 + 白名单进程。
+    fn hotkey_prompt(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let _ = ctx;
+        let lang = self.lang;
+        let label = self.hotkey_label.clone();
+        ui.add_space(4.0);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            let detail = self.hotkey_error.clone().unwrap_or_else(|| {
+                tr(
+                    lang,
+                    format!("热键 {label} 已被其它程序占用。"),
+                    format!("Hotkey {label} is already used by another program."),
+                )
+            });
+            ui.label(egui::RichText::new(detail).color(ui.visuals().error_fg_color));
+            ui.label(
+                egui::RichText::new(lang.pick(
+                    "关闭占用它的程序后，点「重试注册」；或者点「更换热键」换一个组合。",
+                    "Close the program using it and click \"Retry registration\"; or click \"Change hotkey\" to pick another combination.",
+                ))
+                .size(12.0)
+                .weak(),
+            );
+            if self.conflict_found.is_empty() {
+                if !self.settings.conflict_processes.is_empty() {
+                    ui.label(
+                        egui::RichText::new(tr(
+                            lang,
+                            format!(
+                                "白名单（{}）里没有检测到正在运行的进程。",
+                                self.settings.conflict_processes.join(", ")
+                            ),
+                            format!(
+                                "No running processes from the whitelist ({}) were detected.",
+                                self.settings.conflict_processes.join(", ")
+                            ),
+                        ))
+                        .size(12.0)
+                        .weak(),
+                    );
+                }
+            } else {
+                let sep = if lang.is_en() { ", " } else { "、" };
+                let list = self
+                    .conflict_found
+                    .iter()
+                    .map(|(name, pid)| {
+                        tr(
+                            lang,
+                            format!("{name}（PID {pid}）"),
+                            format!("{name} (PID {pid})"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(sep);
+                ui.label(tr(
+                    lang,
+                    format!("白名单里检测到正在运行的进程：{list}"),
+                    format!("Running processes detected from the whitelist: {list}"),
+                ));
+                if self.confirm_conflict_kill {
+                    ui.label(lang.pick(
+                        "确认结束这些进程并重试注册？",
+                        "End these processes and retry registration?",
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button(lang.pick("确认关闭", "Confirm close")).clicked() {
+                            let pids: Vec<u32> =
+                                self.conflict_found.iter().map(|(_, pid)| *pid).collect();
+                            let terminated = match conflict::terminate(&pids) {
+                                Ok(n) => {
+                                    self.status = Status::info(tr(
+                                        lang,
+                                        format!("已关闭 {n} 个白名单进程，正在重试注册…"),
+                                        format!(
+                                            "Closed {n} whitelisted process(es); retrying registration…"
+                                        ),
+                                    ));
+                                    true
+                                }
+                                Err(e) => {
+                                    self.status = Status::error(tr(
+                                        lang,
+                                        format!("关闭白名单进程失败：{e}"),
+                                        format!("Failed to close whitelisted processes: {e}"),
+                                    ));
+                                    false
+                                }
+                            };
+                            self.confirm_conflict_kill = false;
+                            if terminated {
+                                // Windows 回收被结束进程占用的热键需要一点时间：稍等并连续重试几次。
+                                for _ in 0..4 {
+                                    std::thread::sleep(std::time::Duration::from_millis(150));
+                                    self.retry_hotkey();
+                                    if self.hotkey_error.is_none() {
+                                        break;
+                                    }
+                                }
+                                self.refresh_conflict_processes();
+                            }
+                        }
+                        if ui.button(lang.pick("取消", "Cancel")).clicked() {
+                            self.confirm_conflict_kill = false;
+                            self.status = Status::info(lang.pick(
+                                "已取消：没有结束任何进程",
+                                "Cancelled: no processes were ended",
+                            ));
+                        }
+                    });
+                } else if ui
+                    .button(lang.pick("关闭它们并重试", "Close them & retry"))
+                    .clicked()
+                {
+                    self.confirm_conflict_kill = true;
+                    self.status = Status::info(lang.pick(
+                        "请确认：只会结束白名单里列出的这些进程",
+                        "Please confirm: only the processes listed in the whitelist will be ended",
+                    ));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui
+                    .button(lang.pick("重试注册", "Retry registration"))
+                    .clicked()
+                {
+                    self.retry_hotkey();
+                }
+                if ui.button(lang.pick("更换热键", "Change hotkey")).clicked() {
+                    self.tab = Tab::Settings;
+                    self.show_hotkey_prompt = false;
+                    self.status = Status::info(lang.pick(
+                        "请在「设置 → 数据与热键」里输入新的热键并点「应用」",
+                        "Enter a new hotkey in Settings → Data & hotkey and click \"Apply\"",
+                    ));
+                }
+                if ui.button(lang.pick("关闭提示", "Dismiss")).clicked() {
+                    self.show_hotkey_prompt = false;
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
     fn start_lookup(&mut self, ctx: &egui::Context, raw: String, force: bool) {
+        let lang = self.lang;
         let text_mode = looks_like_text(&raw);
         let term = if text_mode {
             let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
             if collapsed.chars().count() > MAX_TEXT_CHARS {
-                self.status = Status::error("文本太长（上限 2000 字符），请缩短后重试");
+                self.status = Status::error(lang.pick(
+                    "文本太长（上限 2000 字符），请缩短后重试",
+                    "Text is too long (limit: 2000 characters); shorten it and try again",
+                ));
                 return;
             }
             collapsed
@@ -430,15 +970,25 @@ impl LexiCodeApp {
             normalize_term(&raw)
         };
         if term.is_empty() {
-            self.status = Status::error(if text_mode {
-                "请输入要翻译的文本"
-            } else {
-                "请输入要查询的单词或标识符"
-            });
+            self.status = Status::error(lang.pick(
+                if text_mode {
+                    "请输入要翻译的文本"
+                } else {
+                    "请输入要查询的单词或标识符"
+                },
+                if text_mode {
+                    "Enter the text to translate"
+                } else {
+                    "Enter a word or identifier to look up"
+                },
+            ));
             return;
         }
         if !text_mode && term.chars().count() > MAX_TERM_CHARS {
-            self.status = Status::error("词条太长，请只选中一个单词或标识符");
+            self.status = Status::error(lang.pick(
+                "词条太长，请只选中一个单词或标识符",
+                "Term is too long; select just one word or identifier",
+            ));
             return;
         }
 
@@ -452,24 +1002,86 @@ impl LexiCodeApp {
                     self.result_term = entry.term;
                     self.in_book = true;
                     self.pending = false;
-                    self.status =
-                        Status::info("已从生词本读取；点「重新解释」可让模型给出最新解释");
+                    self.result_style = self.settings.answer_style;
+                    self.result_usage = None;
+                    self.result_cached = false;
+                    self.result_is_text = false;
+                    self.status = Status::info(lang.pick(
+                        "已从生词本读取；点「重新解释」可让模型给出最新解释",
+                        "Loaded from the word book; click \"Re-explain\" to ask the model for a fresh explanation",
+                    ));
                     return;
                 }
             }
         }
 
         if self.pending {
-            self.status = Status::info("上一个查询还没结束，请稍候…");
+            self.status = Status::info(lang.pick(
+                "上一个查询还没结束，请稍候…",
+                "The previous lookup is still running; please wait…",
+            ));
             return;
+        }
+
+        let style = if text_mode {
+            self.settings.answer_style
+        } else {
+            self.style_sel
+        };
+        let model = self.settings.model.trim().to_string();
+        let language = self.settings.explain_language.clone();
+
+        // 查询缓存（C-续6）：同一 term / 档位 / 模型 / 语言 / prompt 版本直接复用结果，0 token。
+        if !force && !text_mode {
+            if let Ok(Some(cached)) = self.wordbook.cache_get(
+                &term,
+                style.as_str(),
+                &model,
+                &language,
+                llm::PROMPT_VERSION,
+            ) {
+                self.result = cached.markdown;
+                self.result_term = term.clone();
+                self.in_book = false;
+                self.result_style = style;
+                self.result_usage = None;
+                self.result_cached = true;
+                self.result_is_text = false;
+                self.pending = false;
+                let _ = self
+                    .wordbook
+                    .record_lookup(&term, style.as_str(), &model, 0, 0, 0);
+                self.stats_loaded = false;
+                self.status = Status::info(tr(
+                    lang,
+                    format!("缓存命中（0 token）「{term}」；点「重新解释」可重新请求模型"),
+                    format!(
+                        "Cache hit (0 tokens) for \"{term}\"; click \"Re-explain\" to request the model again"
+                    ),
+                ));
+                return;
+            }
         }
 
         self.pending = true;
         self.result.clear();
         self.result_term = term.clone();
         self.in_book = false;
-        let verb = if text_mode { "翻译" } else { "解释" };
-        self.status = Status::info(format!("正在请求模型{verb}「{term}」…"));
+        self.result_style = style;
+        self.result_usage = None;
+        self.result_cached = false;
+        self.result_is_text = text_mode;
+        self.status = Status::info(if lang.is_en() {
+            format!(
+                "Requesting model to {} \"{term}\"…",
+                if text_mode { "translate" } else { "explain" }
+            )
+        } else {
+            format!(
+                "正在请求模型{}「{term}」…",
+                if text_mode { "翻译" } else { "解释" }
+            )
+        });
 
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -478,33 +1090,53 @@ impl LexiCodeApp {
             let outcome = if text_mode {
                 llm::explain_text(&settings, &term).map_err(|e| e.to_string())
             } else {
-                llm::explain(&settings, &term).map_err(|e| e.to_string())
+                llm::explain(&settings, &term, style).map_err(|e| e.to_string())
             };
-            let _ = tx.send(WorkerMsg::Explained { term, outcome });
+            let _ = tx.send(WorkerMsg::Explained {
+                term,
+                style,
+                text_mode,
+                outcome,
+            });
             ctx.request_repaint();
         });
     }
 
     fn save_current(&mut self) {
+        let lang = self.lang;
         let term = self.result_term.trim().to_string();
         if term.is_empty() || self.result.is_empty() {
             return;
         }
         if looks_like_text(&term) {
-            self.status = Status::error("整句或长文本不写入生词本；请只选中单个单词或标识符");
+            self.status = Status::error(lang.pick(
+                "整句或长文本不写入生词本；请只选中单个单词或标识符",
+                "Sentences or long text are not saved to the word book; select a single word or identifier",
+            ));
             return;
         }
         match self.wordbook.upsert(&term, &self.result) {
             Ok(_) => {
                 self.in_book = true;
                 self.reload_entries();
-                self.status = Status::info(format!("已加入生词本「{term}」"));
+                self.status = Status::info(tr(
+                    lang,
+                    format!("已加入生词本「{term}」"),
+                    format!("Added \"{term}\" to the word book"),
+                ));
             }
-            Err(e) => self.status = Status::error(format!("加入生词本失败：{e}")),
+            Err(e) => {
+                self.status = Status::error(tr(
+                    lang,
+                    format!("加入生词本失败：{e}"),
+                    format!("Failed to add to the word book: {e}"),
+                ))
+            }
         }
     }
 
     fn poll_worker(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 WorkerMsg::Captured { outcome } => {
@@ -514,17 +1146,29 @@ impl LexiCodeApp {
                         Ok(captured) => {
                             let term = clean_captured(&captured.text);
                             if term.is_empty() {
-                                self.status = Status::error("没有取到可查询的词条");
+                                self.status = Status::error(lang.pick(
+                                    "没有取到可查询的词条",
+                                    "Nothing to look up was captured",
+                                ));
                             } else {
                                 let lookup_term = term.clone();
                                 self.start_lookup(ctx, term, false);
                                 // 没有选区时会沿用旧剪贴板，查出来的词很可能不是用户刚选的东西，
                                 // 必须说清楚，否则看着像灵异事件。
                                 if captured.source == CaptureSource::Clipboard
-                                    && self.status.text.starts_with("正在请求模型")
+                                    && self
+                                        .status
+                                        .text
+                                        .starts_with(lang.pick("正在请求模型", "Requesting model"))
                                 {
-                                    self.status = Status::info(format!(
-                                        "没有取到选区，已沿用剪贴板内容「{lookup_term}」（正在请求模型处理…）"
+                                    self.status = Status::info(tr(
+                                        lang,
+                                        format!(
+                                            "没有取到选区，已沿用剪贴板内容「{lookup_term}」（正在请求模型处理…）"
+                                        ),
+                                        format!(
+                                            "No selection captured; using clipboard content \"{lookup_term}\" instead (requesting model…)"
+                                        ),
                                     ));
                                 }
                             }
@@ -532,7 +1176,12 @@ impl LexiCodeApp {
                         Err(e) => self.status = Status::error(e),
                     }
                 }
-                WorkerMsg::Explained { term, outcome } => {
+                WorkerMsg::Explained {
+                    term,
+                    style,
+                    text_mode,
+                    outcome,
+                } => {
                     self.pending = false;
                     // 输入框已经换词条了（例如生词本缓存命中后用户又改了词）：丢弃过期结果，
                     // 否则旧结果会覆盖当前词条的解释。
@@ -544,29 +1193,77 @@ impl LexiCodeApp {
                     if term != expected {
                         continue;
                     }
+                    let model = self.settings.model.trim().to_string();
+                    let language = self.settings.explain_language.clone();
                     match outcome {
-                        Ok(text) => {
-                            self.result = text;
+                        Ok(explanation) => {
+                            self.result = explanation.markdown.clone();
                             self.result_term = term.clone();
                             self.in_book = false;
-                            let text_mode = looks_like_text(&term);
+                            self.result_style = style;
+                            self.result_usage = explanation.usage;
+                            self.result_cached = false;
+                            self.result_is_text = text_mode;
+                            let usage = explanation.usage.unwrap_or_default();
+                            let style_key = if text_mode { "text" } else { style.as_str() };
+                            // 记账失败不影响结果展示（统计只是辅助信息）。
+                            let _ = self.wordbook.record_lookup(
+                                &term,
+                                style_key,
+                                &model,
+                                usage.prompt_tokens,
+                                usage.completion_tokens,
+                                usage.prompt_cache_hit_tokens,
+                            );
+                            // 查询缓存（C-续6）：只缓存成功且未被截断的解释；整句翻译不缓存。
+                            if !text_mode && explanation.finish_reason != "length" {
+                                if let Err(e) = self.wordbook.cache_put(
+                                    &term,
+                                    style.as_str(),
+                                    &model,
+                                    &language,
+                                    llm::PROMPT_VERSION,
+                                    &explanation.markdown,
+                                    &explanation.finish_reason,
+                                ) {
+                                    self.status = Status::error(tr(
+                                        lang,
+                                        format!("写入查询缓存失败：{e}"),
+                                        format!("Failed to write the lookup cache: {e}"),
+                                    ));
+                                }
+                            }
+                            self.stats_loaded = false;
                             if self.settings.auto_save && !text_mode {
                                 if let Err(e) = self.wordbook.upsert(&term, &self.result) {
-                                    self.status = Status::error(format!("自动加入生词本失败：{e}"));
+                                    self.status = Status::error(tr(
+                                        lang,
+                                        format!("自动加入生词本失败：{e}"),
+                                        format!("Failed to auto-add to the word book: {e}"),
+                                    ));
                                     continue;
                                 }
                                 self.in_book = true;
                                 self.reload_entries();
-                                self.status =
-                                    Status::info(format!("已解释并自动加入生词本「{term}」"));
+                                self.status = Status::info(tr(
+                                    lang,
+                                    format!("已解释并自动加入生词本「{term}」"),
+                                    format!("Explained and auto-added \"{term}\" to the word book"),
+                                ));
                             } else if text_mode {
-                                self.status = Status::info("已翻译");
+                                self.status = Status::info(lang.pick("已翻译", "Translated"));
                             } else {
-                                self.status = Status::info(format!("已解释「{term}」"));
+                                self.status = Status::info(tr(
+                                    lang,
+                                    format!("已解释「{term}」"),
+                                    format!("Explained \"{term}\""),
+                                ));
                             }
                         }
                         Err(e) => {
                             self.result.clear();
+                            self.result_usage = None;
+                            self.result_cached = false;
                             self.status = Status::error(e);
                         }
                     }
@@ -575,9 +1272,18 @@ impl LexiCodeApp {
                     self.testing = false;
                     match outcome {
                         Ok(()) => {
-                            self.status = Status::info("连接成功：API Key、Base URL 与模型都可用")
+                            self.status = Status::info(lang.pick(
+                                "连接成功：API Key、Base URL 与模型都可用",
+                                "Connection OK: API key, base URL, and model all work",
+                            ))
                         }
-                        Err(e) => self.status = Status::error(format!("连接失败：{e}")),
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("连接失败：{e}"),
+                                format!("Connection failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
@@ -587,37 +1293,49 @@ impl LexiCodeApp {
     // ------------------------------------------------------------------ UI: top / bottom
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("LexiCode").size(19.0).strong());
-            ui.label(egui::RichText::new("AI 编程词典").size(12.0).weak());
+            ui.label(
+                egui::RichText::new(lang.pick("AI 编程词典", "AI coding dictionary"))
+                    .size(12.0)
+                    .weak(),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let pinned = self.settings.pinned;
-                let pin_label = if pinned { "已置顶" } else { "置顶" };
+                let pin_label = if pinned {
+                    lang.pick("已置顶", "Pinned")
+                } else {
+                    lang.pick("置顶", "Pin")
+                };
                 if ui
                     .selectable_label(pinned, pin_label)
-                    .on_hover_text("让窗口始终显示在其他窗口之上（立即保存）")
+                    .on_hover_text(lang.pick(
+                        "让窗口始终显示在其他窗口之上（立即保存）",
+                        "Keep the window above all other windows (saved immediately)",
+                    ))
                     .clicked()
                 {
                     self.toggle_pinned();
                 }
                 ui.separator();
                 if ui
-                    .selectable_label(self.tab == Tab::Settings, "设置")
+                    .selectable_label(self.tab == Tab::Settings, lang.pick("设置", "Settings"))
                     .clicked()
                 {
                     self.tab = Tab::Settings;
                     self.draft = self.settings.clone();
                 }
                 if ui
-                    .selectable_label(self.tab == Tab::Wordbook, "生词本")
+                    .selectable_label(self.tab == Tab::Wordbook, lang.pick("生词本", "Wordbook"))
                     .clicked()
                 {
                     self.tab = Tab::Wordbook;
                     self.ensure_entries();
                 }
                 if ui
-                    .selectable_label(self.tab == Tab::Lookup, "查词")
+                    .selectable_label(self.tab == Tab::Lookup, lang.pick("查词", "Lookup"))
                     .clicked()
                 {
                     self.tab = Tab::Lookup;
@@ -628,27 +1346,39 @@ impl LexiCodeApp {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.lang;
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if !self.status.text.is_empty() {
-                let color = if self.status.error {
-                    ui.visuals().error_fg_color
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                ui.label(
-                    egui::RichText::new(&self.status.text)
-                        .size(12.0)
-                        .color(color),
-                );
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if self.current_hotkey.is_some() {
-                    format!("热键 {}", self.hotkey_label)
+                    tr(
+                        lang,
+                        format!("热键 {}", self.hotkey_label),
+                        format!("Hotkey {}", self.hotkey_label),
+                    )
                 } else {
-                    format!("热键 {}（未生效）", self.hotkey_label)
+                    tr(
+                        lang,
+                        format!("热键 {}（未生效）", self.hotkey_label),
+                        format!("Hotkey {} (inactive)", self.hotkey_label),
+                    )
                 };
                 ui.label(egui::RichText::new(label).size(11.0).weak());
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if !self.status.text.is_empty() {
+                        let color = if self.status.error {
+                            ui.visuals().error_fg_color
+                        } else {
+                            ui.visuals().weak_text_color()
+                        };
+                        let text = self.status.text.clone();
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&text).size(12.0).color(color))
+                                .truncate(),
+                        )
+                        .on_hover_text(text);
+                    }
+                });
             });
         });
         ui.add_space(4.0);
@@ -657,6 +1387,7 @@ impl LexiCodeApp {
     // ------------------------------------------------------------------ UI: lookup tab
 
     fn lookup_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lang = self.lang;
         ui.add_space(4.0);
 
         let typing_text = looks_like_text(&self.input);
@@ -665,18 +1396,21 @@ impl LexiCodeApp {
             let width = (ui.available_width() - 96.0).max(140.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.input)
-                    .hint_text("输入单词、代码标识符，或粘贴一段要翻译的文本")
+                    .hint_text(lang.pick(
+                        "输入单词、代码标识符，或粘贴一段要翻译的文本",
+                        "Type a word or code identifier, or paste text to translate",
+                    ))
                     .desired_width(width),
             );
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 submit = true;
             }
             let label = if self.pending {
-                "查询中…"
+                lang.pick("查询中…", "Looking up…")
             } else if typing_text {
-                "翻译"
+                lang.pick("翻译", "Translate")
             } else {
-                "解释"
+                lang.pick("解释", "Explain")
             };
             if ui
                 .add_enabled(!self.pending, egui::Button::new(label))
@@ -697,11 +1431,57 @@ impl LexiCodeApp {
             if words.len() > 1 {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                    ui.label(egui::RichText::new("拆分").size(12.0).weak());
+                    ui.label(
+                        egui::RichText::new(lang.pick("拆分", "Split"))
+                            .size(12.0)
+                            .weak(),
+                    );
                     for word in &words {
                         chip(ui, word);
                     }
                 });
+            }
+        }
+
+        // 回答档位（C-续5）：查词页临时切换，不改设置里的默认档位；
+        // 当前结果就是这个词条时，切换档位会立即重新请求。
+        let mut style_changed = false;
+        if !typing_text {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(lang.pick("回答", "Answer"))
+                        .size(12.0)
+                        .weak(),
+                );
+                for style in [AnswerStyle::Compact, AnswerStyle::Detailed] {
+                    if ui
+                        .selectable_label(self.style_sel == style, answer_style_label(style, lang))
+                        .clicked()
+                        && self.style_sel != style
+                    {
+                        self.style_sel = style;
+                        style_changed = true;
+                    }
+                }
+                ui.label(
+                    egui::RichText::new(lang.pick(
+                        "简洁更省 token；详解给出完整六段",
+                        "Compact uses fewer tokens; Detailed gives the full six-section breakdown",
+                    ))
+                    .size(12.0)
+                    .weak(),
+                );
+            });
+        }
+        if style_changed && !self.pending {
+            let current = if typing_text {
+                String::new()
+            } else {
+                normalize_term(&self.input)
+            };
+            if !current.is_empty() && current == normalize_term(&self.result_term) {
+                let term = self.result_term.clone();
+                self.start_lookup(ctx, term, true);
             }
         }
 
@@ -710,13 +1490,16 @@ impl LexiCodeApp {
         let mut action = LookupAction::None;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(has_result, egui::Button::new("朗读"))
+                .add_enabled(has_result, egui::Button::new(lang.pick("朗读", "Speak")))
                 .clicked()
             {
                 action = LookupAction::Speak;
             }
             if ui
-                .add_enabled(has_result, egui::Button::new("停止朗读"))
+                .add_enabled(
+                    has_result,
+                    egui::Button::new(lang.pick("停止朗读", "Stop speaking")),
+                )
                 .clicked()
             {
                 action = LookupAction::StopSpeak;
@@ -724,22 +1507,26 @@ impl LexiCodeApp {
             if ui
                 .add_enabled(
                     has_result && !self.in_book && !is_text,
-                    egui::Button::new("加入生词本"),
+                    egui::Button::new(lang.pick("加入生词本", "Add to wordbook")),
                 )
                 .clicked()
             {
                 action = LookupAction::Save;
             }
             if self.in_book {
-                ui.label(egui::RichText::new("已在生词本").size(12.0).weak());
+                ui.label(
+                    egui::RichText::new(lang.pick("已在生词本", "In wordbook"))
+                        .size(12.0)
+                        .weak(),
+                );
             }
             if ui
                 .add_enabled(
                     !self.pending && !self.result_term.is_empty(),
                     egui::Button::new(if is_text {
-                        "重新翻译"
+                        lang.pick("重新翻译", "Retranslate")
                     } else {
-                        "重新解释"
+                        lang.pick("重新解释", "Re-explain")
                     }),
                 )
                 .clicked()
@@ -747,12 +1534,18 @@ impl LexiCodeApp {
                 action = LookupAction::Reexplain;
             }
             if ui
-                .add_enabled(has_result, egui::Button::new("复制解释"))
+                .add_enabled(
+                    has_result,
+                    egui::Button::new(lang.pick("复制解释", "Copy explanation")),
+                )
                 .clicked()
             {
                 action = LookupAction::Copy;
             }
-            if ui.button("从剪贴板取词").clicked() {
+            if ui
+                .button(lang.pick("从剪贴板取词", "Paste from clipboard"))
+                .clicked()
+            {
                 action = LookupAction::PasteClipboard;
             }
         });
@@ -765,14 +1558,23 @@ impl LexiCodeApp {
                 } else {
                     spoken_form(&self.result_term)
                 };
-                match self.speaker.speak(&text) {
-                    Ok(()) => self.status = Status::info(format!("正在朗读「{text}」")),
+                match self
+                    .speaker
+                    .speak_with_cache(&text, self.settings.tts_cache)
+                {
+                    Ok(()) => {
+                        self.status = Status::info(tr(
+                            lang,
+                            format!("正在朗读「{text}」"),
+                            format!("Speaking \"{text}\""),
+                        ))
+                    }
                     Err(e) => self.status = Status::error(e),
                 }
             }
             LookupAction::StopSpeak => {
                 self.speaker.stop();
-                self.status = Status::info("已停止朗读");
+                self.status = Status::info(lang.pick("已停止朗读", "Stopped speaking"));
             }
             LookupAction::Save => self.save_current(),
             LookupAction::Reexplain => {
@@ -785,17 +1587,27 @@ impl LexiCodeApp {
             }
             LookupAction::Copy => {
                 ctx.copy_text(self.result.clone());
-                self.status = Status::info(if is_text {
-                    "结果已复制到剪贴板"
-                } else {
-                    "解释已复制到剪贴板"
-                });
+                self.status = Status::info(lang.pick(
+                    if is_text {
+                        "结果已复制到剪贴板"
+                    } else {
+                        "解释已复制到剪贴板"
+                    },
+                    if is_text {
+                        "Result copied to clipboard"
+                    } else {
+                        "Explanation copied to clipboard"
+                    },
+                ));
             }
             LookupAction::PasteClipboard => match capture::read_clipboard_text() {
                 Ok(text) => {
                     let term = clean_captured(&text);
                     if term.is_empty() {
-                        self.status = Status::error("剪贴板里没有可查询的文本");
+                        self.status = Status::error(lang.pick(
+                            "剪贴板里没有可查询的文本",
+                            "No text to look up on the clipboard",
+                        ));
                     } else {
                         self.start_lookup(ctx, term, false);
                     }
@@ -812,11 +1624,18 @@ impl LexiCodeApp {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(
-                    egui::RichText::new(if is_text {
-                        "模型翻译中…"
-                    } else {
-                        "模型思考中…"
-                    })
+                    egui::RichText::new(lang.pick(
+                        if is_text {
+                            "模型翻译中…"
+                        } else {
+                            "模型思考中…"
+                        },
+                        if is_text {
+                            "Model is translating…"
+                        } else {
+                            "Model is thinking…"
+                        },
+                    ))
                     .weak(),
                 );
             });
@@ -827,22 +1646,46 @@ impl LexiCodeApp {
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 if !self.result.is_empty() {
+                    if let Some(line) = format_usage_line(
+                        self.result_style,
+                        self.result_is_text,
+                        self.result_usage,
+                        self.result_cached,
+                        lang,
+                    ) {
+                        ui.label(egui::RichText::new(line).size(12.0).weak());
+                        ui.add_space(2.0);
+                    }
                     render_markdown(ui, &self.result);
                 } else if !self.pending {
                     ui.add_space(10.0);
-                    ui.label(egui::RichText::new("怎么用").strong());
+                    ui.label(egui::RichText::new(lang.pick("怎么用", "How to use")).strong());
                     ui.add_space(2.0);
-                    ui.label(format!(
-                        "1. 在任意应用里选中单词、代码标识符或一句话，按 {} 直接取词/翻译；",
-                        self.hotkey_label
+                    ui.label(tr(
+                        lang,
+                        format!(
+                            "1. 在任意应用里选中单词、代码标识符或一句话，按 {} 直接取词/翻译；",
+                            self.hotkey_label
+                        ),
+                        format!(
+                            "1. Select a word, code identifier, or a sentence in any app and press {} to look it up / translate;",
+                            self.hotkey_label
+                        ),
                     ));
-                    ui.label("2. 或在上面的输入框输入后回车；");
-                    ui.label("3. 单个词条可朗读、复制或加入生词本；整句会给出翻译与术语说明。");
+                    ui.label(lang.pick(
+                        "2. 或在上面的输入框输入后回车；",
+                        "2. Or type in the box above and press Enter;",
+                    ));
+                    ui.label(lang.pick(
+                        "3. 单个词条可朗读、复制或加入生词本；整句会给出翻译与术语说明。",
+                        "3. Single terms can be spoken, copied, or added to the wordbook; full sentences get a translation and terminology notes.",
+                    ));
                     ui.add_space(8.0);
                     ui.label(
-                        egui::RichText::new(
+                        egui::RichText::new(lang.pick(
                             "默认使用 DeepSeek，第一次使用请先到「设置」填 API Key。",
-                        )
+                            "DeepSeek is used by default; first-time users should enter an API key in Settings.",
+                        ))
                         .size(12.0)
                         .weak(),
                     );
@@ -853,6 +1696,7 @@ impl LexiCodeApp {
     // ------------------------------------------------------------------ UI: word book tab
 
     fn wordbook_tab(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
+        let lang = self.lang;
         self.ensure_entries();
         let mut action = WordbookAction::None;
 
@@ -860,35 +1704,39 @@ impl LexiCodeApp {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("搜索生词本…")
+                    .hint_text(lang.pick("搜索生词本…", "Search wordbook…"))
                     .desired_width(240.0),
             );
             ui.label(
-                egui::RichText::new(format!("共 {} 条", self.entries.len()))
-                    .size(12.0)
-                    .weak(),
+                egui::RichText::new(tr(
+                    lang,
+                    format!("共 {} 条", self.entries.len()),
+                    format!("{} entries", self.entries.len()),
+                ))
+                .size(12.0)
+                .weak(),
             );
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("导入 CSV").clicked() {
+            if ui.button(lang.pick("导入 CSV", "Import CSV")).clicked() {
                 action = WordbookAction::ImportCsv;
             }
-            if ui.button("导入 Anki").clicked() {
+            if ui.button(lang.pick("导入 Anki", "Import Anki")).clicked() {
                 action = WordbookAction::ImportAnki;
             }
-            if ui.button("导入 TXT").clicked() {
+            if ui.button(lang.pick("导入 TXT", "Import TXT")).clicked() {
                 action = WordbookAction::ImportTxt;
             }
-            if ui.button("导出 CSV").clicked() {
+            if ui.button(lang.pick("导出 CSV", "Export CSV")).clicked() {
                 action = WordbookAction::ExportCsv;
             }
-            if ui.button("导出 Anki").clicked() {
+            if ui.button(lang.pick("导出 Anki", "Export Anki")).clicked() {
                 action = WordbookAction::ExportAnki;
             }
-            if ui.button("导出 TXT").clicked() {
+            if ui.button(lang.pick("导出 TXT", "Export TXT")).clicked() {
                 action = WordbookAction::ExportTxt;
             }
-            if ui.button("停止朗读").clicked() {
+            if ui.button(lang.pick("停止朗读", "Stop speaking")).clicked() {
                 action = WordbookAction::StopSpeak;
             }
         });
@@ -908,9 +1756,12 @@ impl LexiCodeApp {
                 if snapshot.is_empty() {
                     ui.add_space(12.0);
                     let hint = if self.entries.is_empty() {
-                        "生词本还是空的：查词后点「加入生词本」，或在「设置」里打开自动保存。"
+                        lang.pick(
+                            "生词本还是空的：查词后点「加入生词本」，或在「设置」里打开自动保存。",
+                            "Your wordbook is empty: click \"Add to wordbook\" after a lookup, or turn on auto-save in Settings.",
+                        )
                     } else {
-                        "没有匹配的词条。"
+                        lang.pick("没有匹配的词条。", "No matching entries.")
                     };
                     ui.label(egui::RichText::new(hint).weak());
                     return;
@@ -923,13 +1774,13 @@ impl LexiCodeApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button("删除").clicked() {
+                                    if ui.small_button(lang.pick("删除", "Delete")).clicked() {
                                         action = WordbookAction::Delete(entry.id);
                                     }
-                                    if ui.small_button("朗读").clicked() {
+                                    if ui.small_button(lang.pick("朗读", "Speak")).clicked() {
                                         action = WordbookAction::Speak(entry.term.clone());
                                     }
-                                    if ui.small_button("查看").clicked() {
+                                    if ui.small_button(lang.pick("查看", "View")).clicked() {
                                         action = WordbookAction::View(entry.clone());
                                     }
                                 },
@@ -949,20 +1800,36 @@ impl LexiCodeApp {
             WordbookAction::Delete(id) => match self.wordbook.delete(id) {
                 Ok(()) => {
                     self.reload_entries();
-                    self.status = Status::info("已从生词本删除");
+                    self.status =
+                        Status::info(lang.pick("已从生词本删除", "Deleted from the word book"));
                 }
-                Err(e) => self.status = Status::error(format!("删除失败：{e}")),
+                Err(e) => {
+                    self.status = Status::error(tr(
+                        lang,
+                        format!("删除失败：{e}"),
+                        format!("Delete failed: {e}"),
+                    ))
+                }
             },
             WordbookAction::Speak(term) => {
                 let text = spoken_form(&term);
-                match self.speaker.speak(&text) {
-                    Ok(()) => self.status = Status::info(format!("正在朗读「{text}」")),
+                match self
+                    .speaker
+                    .speak_with_cache(&text, self.settings.tts_cache)
+                {
+                    Ok(()) => {
+                        self.status = Status::info(tr(
+                            lang,
+                            format!("正在朗读「{text}」"),
+                            format!("Speaking \"{text}\""),
+                        ))
+                    }
                     Err(e) => self.status = Status::error(e),
                 }
             }
             WordbookAction::StopSpeak => {
                 self.speaker.stop();
-                self.status = Status::info("已停止朗读");
+                self.status = Status::info(lang.pick("已停止朗读", "Stopped speaking"));
             }
             WordbookAction::View(entry) => {
                 self.input = entry.term.clone();
@@ -971,83 +1838,152 @@ impl LexiCodeApp {
                 self.in_book = true;
                 self.pending = false;
                 self.tab = Tab::Lookup;
-                self.status = Status::info("已从生词本打开，可点「重新解释」刷新");
+                self.status = Status::info(lang.pick(
+                    "已从生词本打开，可点「重新解释」刷新",
+                    "Opened from the word book; click \"Re-explain\" to refresh",
+                ));
             }
             WordbookAction::ImportCsv => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("CSV 文件", &["csv"])
+                    .add_filter(lang.pick("CSV 文件", "CSV files"), &["csv"])
                     .pick_file()
                 {
                     match self.wordbook.import_csv(&path) {
                         Ok(n) => {
                             self.reload_entries();
-                            self.status = Status::info(format!("已从 CSV 导入 {n} 条"));
+                            self.status = Status::info(tr(
+                                lang,
+                                format!("已从 CSV 导入 {n} 条"),
+                                format!("Imported {n} entries from CSV"),
+                            ));
                         }
-                        Err(e) => self.status = Status::error(format!("导入 CSV 失败：{e}")),
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("导入 CSV 失败：{e}"),
+                                format!("CSV import failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
             WordbookAction::ImportAnki => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Anki 文本", &["txt", "tsv"])
+                    .add_filter(lang.pick("Anki 文本", "Anki text"), &["txt", "tsv"])
                     .pick_file()
                 {
                     match self.wordbook.import_anki(&path) {
                         Ok(n) => {
                             self.reload_entries();
-                            self.status = Status::info(format!("已从 Anki 文本导入 {n} 条"));
+                            self.status = Status::info(tr(
+                                lang,
+                                format!("已从 Anki 文本导入 {n} 条"),
+                                format!("Imported {n} entries from Anki text"),
+                            ));
                         }
-                        Err(e) => self.status = Status::error(format!("导入 Anki 失败：{e}")),
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("导入 Anki 失败：{e}"),
+                                format!("Anki import failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
             WordbookAction::ImportTxt => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("文本文件", &["txt", "tsv"])
+                    .add_filter(lang.pick("文本文件", "Text files"), &["txt", "tsv"])
                     .pick_file()
                 {
                     match self.wordbook.import_txt(&path) {
                         Ok(n) => {
                             self.reload_entries();
-                            self.status = Status::info(format!("已从 TXT 导入 {n} 条"));
+                            self.status = Status::info(tr(
+                                lang,
+                                format!("已从 TXT 导入 {n} 条"),
+                                format!("Imported {n} entries from TXT"),
+                            ));
                         }
-                        Err(e) => self.status = Status::error(format!("导入 TXT 失败：{e}")),
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("导入 TXT 失败：{e}"),
+                                format!("TXT import failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
             WordbookAction::ExportCsv => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("CSV 文件", &["csv"])
+                    .add_filter(lang.pick("CSV 文件", "CSV files"), &["csv"])
                     .set_file_name("lexicode-wordbook.csv")
                     .save_file()
                 {
                     match self.wordbook.export_csv(&path) {
-                        Ok(n) => self.status = Status::info(format!("已导出 {n} 条到 CSV")),
-                        Err(e) => self.status = Status::error(format!("导出 CSV 失败：{e}")),
+                        Ok(n) => {
+                            self.status = Status::info(tr(
+                                lang,
+                                format!("已导出 {n} 条到 CSV"),
+                                format!("Exported {n} entries to CSV"),
+                            ))
+                        }
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("导出 CSV 失败：{e}"),
+                                format!("CSV export failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
             WordbookAction::ExportAnki => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Anki 文本", &["txt"])
+                    .add_filter(lang.pick("Anki 文本", "Anki text"), &["txt"])
                     .set_file_name("lexicode-anki.txt")
                     .save_file()
                 {
                     match self.wordbook.export_anki(&path) {
-                        Ok(n) => self.status = Status::info(format!("已导出 {n} 条到 Anki 文本")),
-                        Err(e) => self.status = Status::error(format!("导出 Anki 失败：{e}")),
+                        Ok(n) => {
+                            self.status = Status::info(tr(
+                                lang,
+                                format!("已导出 {n} 条到 Anki 文本"),
+                                format!("Exported {n} entries to Anki text"),
+                            ))
+                        }
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("导出 Anki 失败：{e}"),
+                                format!("Anki export failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
             WordbookAction::ExportTxt => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("文本文件", &["txt"])
+                    .add_filter(lang.pick("文本文件", "Text files"), &["txt"])
                     .set_file_name("lexicode-wordbook.txt")
                     .save_file()
                 {
                     match self.wordbook.export_txt(&path) {
-                        Ok(n) => self.status = Status::info(format!("已导出 {n} 条到 TXT")),
-                        Err(e) => self.status = Status::error(format!("导出 TXT 失败：{e}")),
+                        Ok(n) => {
+                            self.status = Status::info(tr(
+                                lang,
+                                format!("已导出 {n} 条到 TXT"),
+                                format!("Exported {n} entries to TXT"),
+                            ))
+                        }
+                        Err(e) => {
+                            self.status = Status::error(tr(
+                                lang,
+                                format!("导出 TXT 失败：{e}"),
+                                format!("TXT export failed: {e}"),
+                            ))
+                        }
                     }
                 }
             }
@@ -1057,12 +1993,78 @@ impl LexiCodeApp {
     // ------------------------------------------------------------------ UI: settings tab
 
     fn settings_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lang = self.lang;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
         ui.add_space(4.0);
-        ui.label(egui::RichText::new("模型接口").strong().size(15.0));
+
+        // 外观（C-续1 / D-续3）：主题与界面语言，保存设置后立即生效。
         ui.label(
-            egui::RichText::new("任何 OpenAI 兼容的 /chat/completions 接口都可以，默认 DeepSeek。")
+            egui::RichText::new(lang.pick("外观", "Appearance"))
+                .strong()
+                .size(15.0),
+        );
+        ui.add_space(4.0);
+        egui::Grid::new("appearance_grid")
+            .num_columns(2)
+            .spacing([12.0, 10.0])
+            .show(ui, |ui| {
+                ui.label(lang.pick("主题", "Theme"));
+                egui::ComboBox::from_id_salt("theme")
+                    .selected_text(theme_choice_label(
+                        Theme::parse(&self.draft.theme).unwrap_or(Theme::Auto),
+                        lang,
+                    ))
+                    .show_ui(ui, |ui| {
+                        for option in [Theme::Auto, Theme::Light, Theme::Dark] {
+                            ui.selectable_value(
+                                &mut self.draft.theme,
+                                option.as_str().to_string(),
+                                theme_choice_label(option, lang),
+                            );
+                        }
+                    });
+                ui.end_row();
+
+                ui.label(lang.pick("界面语言", "Interface language"));
+                egui::ComboBox::from_id_salt("ui_language")
+                    .selected_text(Lang::parse(&self.draft.ui_language).unwrap_or(lang).label())
+                    .show_ui(ui, |ui| {
+                        for option in [Lang::ZhCn, Lang::EnUs] {
+                            ui.selectable_value(
+                                &mut self.draft.ui_language,
+                                option.as_str().to_string(),
+                                option.label(),
+                            );
+                        }
+                    });
+                ui.end_row();
+            });
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "保存设置后立即切换；主题选「跟随系统」时会随 Windows 深色 / 浅色模式自动切换。",
+                "Applied immediately after saving; \"Follow system\" tracks the Windows dark / light mode automatically.",
+            ))
                 .size(12.0)
                 .weak(),
+        );
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(lang.pick("模型接口", "Model API"))
+                .strong()
+                .size(15.0),
+        );
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "任何 OpenAI 兼容的 /chat/completions 接口都可以，默认 DeepSeek。",
+                "Any OpenAI-compatible /chat/completions endpoint works; DeepSeek is the default.",
+            ))
+            .size(12.0)
+            .weak(),
         );
         ui.add_space(8.0);
 
@@ -1078,7 +2080,7 @@ impl LexiCodeApp {
                             .hint_text("sk-…")
                             .desired_width(250.0),
                     );
-                    ui.checkbox(&mut self.show_key, "显示");
+                    ui.checkbox(&mut self.show_key, lang.pick("显示", "Show"));
                 });
                 ui.end_row();
 
@@ -1090,7 +2092,7 @@ impl LexiCodeApp {
                 );
                 ui.end_row();
 
-                ui.label("模型");
+                ui.label(lang.pick("模型", "Model"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.draft.model)
                         .hint_text(settings::DEFAULT_MODEL)
@@ -1106,68 +2108,159 @@ impl LexiCodeApp {
                 ui.add(egui::Slider::new(&mut self.draft.temperature, 0.0..=1.5).fixed_decimals(2));
                 ui.end_row();
 
-                ui.label("自动加入生词本");
-                ui.checkbox(&mut self.draft.auto_save, "解释成功后自动保存");
+                ui.label(lang.pick("自动加入生词本", "Auto-add to wordbook"));
+                ui.checkbox(
+                    &mut self.draft.auto_save,
+                    lang.pick(
+                        "解释成功后自动保存",
+                        "Auto-save after explaining",
+                    ),
+                );
                 ui.end_row();
 
-                ui.label("思考模式");
+                ui.label(lang.pick("思考模式", "Thinking mode"));
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.draft.thinking, "开启深度思考");
+                    ui.checkbox(
+                        &mut self.draft.thinking,
+                        lang.pick("开启深度思考", "Enable deep thinking"),
+                    );
                     ui.label(
-                        egui::RichText::new("仅对 DeepSeek 官方接口生效；查词建议保持关闭")
-                            .size(12.0)
-                            .weak(),
+                        egui::RichText::new(lang.pick(
+                            "仅对 DeepSeek 官方接口生效",
+                            "Official DeepSeek API only",
+                        ))
+                        .size(12.0)
+                        .weak(),
                     );
                 });
                 ui.end_row();
 
-                ui.label("窗口");
+                ui.label(lang.pick("默认回答档位", "Default answer style"));
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.draft.pinned, "窗口置顶");
-                    ui.checkbox(&mut self.draft.fixed_size, "固定窗口大小");
+                    for style in [AnswerStyle::Compact, AnswerStyle::Detailed] {
+                        ui.selectable_value(
+                            &mut self.draft.answer_style,
+                            style,
+                            answer_style_label(style, lang),
+                        );
+                    }
+                    ui.label(
+                        egui::RichText::new(lang.pick(
+                            "简洁约 180–250 token",
+                            "Compact ≈180–250 tokens",
+                        ))
+                        .size(12.0)
+                        .weak(),
+                    );
                 });
                 ui.end_row();
 
-                ui.label("启动");
+                ui.label(lang.pick("解释语言", "Explanation language"));
+                egui::ComboBox::from_id_salt("explain_language")
+                    .selected_text(llm::explain_language_name(&self.draft.explain_language))
+                    .show_ui(ui, |ui| {
+                        for (code, name) in settings::EXPLAIN_LANGUAGES {
+                            ui.selectable_value(
+                                &mut self.draft.explain_language,
+                                (*code).to_string(),
+                                *name,
+                            );
+                        }
+                    });
+                ui.end_row();
+
+                ui.label(lang.pick("窗口", "Window"));
+                ui.horizontal(|ui| {
+                    ui.checkbox(
+                        &mut self.draft.pinned,
+                        lang.pick("窗口置顶", "Always on top"),
+                    );
+                    ui.checkbox(
+                        &mut self.draft.fixed_size,
+                        lang.pick("固定窗口大小", "Fixed window size"),
+                    );
+                });
+                ui.end_row();
+
+                ui.label(lang.pick("启动", "Startup"));
                 ui.checkbox(
                     &mut self.draft.start_with_windows,
-                    "开机自动启动（静默到托盘）",
+                    lang.pick(
+                        "开机自动启动（静默到托盘）",
+                        "Start with Windows (silently to tray)",
+                    ),
                 );
                 ui.end_row();
             });
 
         ui.label(
-            egui::RichText::new("「窗口置顶」「固定窗口大小」保存后立即生效；顶栏右上角的「置顶」按钮也可以直接切换。")
+            egui::RichText::new(lang.pick(
+                "「窗口置顶」「固定窗口大小」保存后立即生效；顶栏右上角的「置顶」按钮也可以直接切换。",
+                "\"Always on top\" and \"Fixed window size\" take effect after saving; the \"Pin\" button at the top right can also toggle pinning directly.",
+            ))
                 .size(12.0)
                 .weak(),
         );
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(lang.pick(
                 "关闭窗口会最小化到系统托盘，不占任务栏；单击托盘图标或按全局热键即可打开，右键托盘图标选「退出」彻底结束程序。开启「开机自动启动」后登录 Windows 会静默驻留托盘（写入当前用户注册表 Run 项，不需要管理员权限）。",
-            )
+                "Closing the window hides it to the system tray without a taskbar button; click the tray icon or press the global hotkey to reopen it, or right-click the tray icon and choose \"Exit\" to quit. With \"Start with Windows\" enabled, the app silently stays in the tray after you sign in to Windows (written to the current user's Run registry key; no admin rights required).",
+            ))
+            .size(12.0)
+            .weak(),
+        );
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(6.0);
+        // 朗读（C-续7）：TTS 音频缓存开关，保存设置后生效。
+        ui.label(
+            egui::RichText::new(lang.pick("朗读", "Speech"))
+                .strong()
+                .size(15.0),
+        );
+        ui.add_space(4.0);
+        ui.checkbox(
+            &mut self.draft.tts_cache,
+            lang.pick(
+                "缓存朗读音频（首次生成后再次朗读更快、可离线播放）",
+                "Cache spoken audio (faster on repeat and plays offline)",
+            ),
+        );
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "关闭后每次都用 PowerShell 即时朗读、不写入音频缓存；「清除音频缓存」按钮只删除 <数据目录>/audio 下的 wav/mp3，不影响生词本。",
+                "When off, PowerShell synthesizes speech on the fly every time and nothing is written to the audio cache; the \"Clear audio cache\" button only deletes wav/mp3 files under <data dir>/audio and does not affect the word book.",
+            ))
             .size(12.0)
             .weak(),
         );
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if ui.button("保存设置").clicked() {
-                self.save_settings();
+            if ui.button(lang.pick("保存设置", "Save settings")).clicked() {
+                self.save_settings(ctx);
             }
-            if ui.button("恢复默认").clicked() {
+            if ui
+                .button(lang.pick("恢复默认", "Restore defaults"))
+                .clicked()
+            {
                 self.draft = Settings::default();
-                self.status = Status::info("已恢复默认值（还没有保存）");
+                self.status = Status::info(lang.pick(
+                    "已恢复默认值（还没有保存）",
+                    "Defaults restored (not saved yet)",
+                ));
             }
             let label = if self.testing {
-                "测试中…"
+                lang.pick("测试中…", "Testing…")
             } else {
-                "保存并测试连接"
+                lang.pick("保存并测试连接", "Save & test connection")
             };
             if ui
                 .add_enabled(!self.testing, egui::Button::new(label))
                 .clicked()
             {
-                self.save_settings();
+                self.save_settings(ctx);
                 self.test_connection(ctx);
             }
         });
@@ -1175,40 +2268,126 @@ impl LexiCodeApp {
         ui.add_space(12.0);
         ui.separator();
         ui.add_space(6.0);
-        ui.label(egui::RichText::new("数据与热键").strong().size(15.0));
+        ui.label(
+            egui::RichText::new(lang.pick("数据与热键", "Data & hotkey"))
+                .strong()
+                .size(15.0),
+        );
         ui.add_space(4.0);
+
+        // 数据目录（D-续1）：留空 = %APPDATA%\LexiCode；`LEXICODE_DATA_DIR` 优先。
+        let effective_dir = settings::data_dir_or_default(&self.settings);
+        let resolved = settings::resolve_data_dir(&self.draft);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(lang.pick("数据目录", "Data directory"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.draft.data_dir)
+                    .hint_text(lang.pick(
+                        "留空 = 默认 %APPDATA%\\LexiCode",
+                        "Empty = default %APPDATA%\\LexiCode",
+                    ))
+                    .desired_width(200.0),
+            );
+            if ui
+                .button(lang.pick("更改目录…", "Change folder…"))
+                .clicked()
+            {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.draft.data_dir = dir.display().to_string();
+                }
+            }
+            if ui
+                .button(lang.pick("恢复默认", "Restore default"))
+                .clicked()
+            {
+                self.draft.data_dir.clear();
+            }
+            if ui.button(lang.pick("打开目录", "Open folder")).clicked() {
+                let _ = std::process::Command::new("explorer")
+                    .arg(&effective_dir)
+                    .spawn();
+            }
+        });
+        match &resolved {
+            Ok(ok) => {
+                let source = match ok.source {
+                    "env" => lang.pick(
+                        "来自环境变量 LEXICODE_DATA_DIR",
+                        "from environment variable LEXICODE_DATA_DIR",
+                    ),
+                    "setting" => lang.pick("来自设置", "from settings"),
+                    _ => lang.pick("默认目录", "default directory"),
+                };
+                ui.label(
+                    egui::RichText::new(tr(
+                        lang,
+                        format!("当前生效：{}（{}）", ok.dir.display(), source),
+                        format!("In effect: {} ({})", ok.dir.display(), source),
+                    ))
+                    .size(12.0)
+                    .weak(),
+                );
+            }
+            Err(err) => {
+                ui.label(
+                    egui::RichText::new(err)
+                        .size(12.0)
+                        .color(ui.visuals().error_fg_color),
+                );
+            }
+        }
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "保存后生效：换目录时会把当前生词本和音频缓存复制过去（旧目录保留）；目标目录已有 wordbook.db 则沿用目标现有数据。settings.json 始终在 %APPDATA%\\LexiCode。若设置了环境变量 LEXICODE_DATA_DIR，会覆盖这里的设置。",
+                "Applied after saving: changing the directory copies the current word book and audio cache there (the old directory is kept); if the target already has wordbook.db, its existing data is used. settings.json always stays in %APPDATA%\\LexiCode. If the LEXICODE_DATA_DIR environment variable is set, it overrides this setting.",
+            ))
+            .size(12.0)
+            .weak(),
+        );
+        ui.add_space(8.0);
 
         // 全局热键：输入框 + 「应用」（立即注销旧键、注册新键并写盘）。
         let mut apply_hotkey = false;
         ui.horizontal(|ui| {
-            ui.label("全局热键");
+            ui.label(lang.pick("全局热键", "Global hotkey"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.draft.hotkey)
                     .hint_text(hotkey::DEFAULT_HOTKEY)
                     .desired_width(150.0),
             );
             apply_hotkey = ui
-                .button("应用")
-                .on_hover_text("立即切换全局热键（并写入 settings.json）")
+                .button(lang.pick("应用", "Apply"))
+                .on_hover_text(lang.pick(
+                    "立即切换全局热键（并写入 settings.json）",
+                    "Switch the global hotkey immediately (and write settings.json)",
+                ))
                 .clicked();
             if self.current_hotkey.is_some() {
                 ui.label(
-                    egui::RichText::new(format!("当前生效：{}", self.hotkey_label))
-                        .size(12.0)
-                        .weak(),
+                    egui::RichText::new(tr(
+                        lang,
+                        format!("当前生效：{}", self.hotkey_label),
+                        format!("In effect: {}", self.hotkey_label),
+                    ))
+                    .size(12.0)
+                    .weak(),
                 );
             } else {
                 ui.label(
-                    egui::RichText::new("当前没有生效的全局热键")
-                        .size(12.0)
-                        .color(ui.visuals().error_fg_color),
+                    egui::RichText::new(lang.pick(
+                        "当前没有生效的全局热键",
+                        "No global hotkey is currently active",
+                    ))
+                    .size(12.0)
+                    .color(ui.visuals().error_fg_color),
                 );
             }
         });
         ui.label(
-            egui::RichText::new(
+            egui::RichText::new(lang.pick(
                 "在任意应用里选中文本后按下热键即可取词（自动复制并查询）。写法：修饰键 + 主键，如 Ctrl+Alt+D、Ctrl+Shift+F9；修饰键 Ctrl / Alt / Shift / Win，主键 A–Z、0–9、F1–F12，至少要有一个修饰键。",
-            )
+                "Select text in any app and press the hotkey to capture it (auto-copy and lookup). Syntax: modifier(s) + main key, e.g. Ctrl+Alt+D or Ctrl+Shift+F9; modifiers Ctrl / Alt / Shift / Win; main keys A–Z, 0–9, F1–F12; at least one modifier is required.",
+            ))
             .size(12.0)
             .weak(),
         );
@@ -1223,30 +2402,163 @@ impl LexiCodeApp {
             self.apply_hotkey();
         }
 
-        ui.label(format!("设置文件：{}", settings::settings_path().display()));
-        ui.label(format!("生词本：{}", settings::wordbook_path().display()));
+        // 热键冲突白名单（C-续4）：默认空 = 绝不结束任何程序。
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(lang.pick("热键冲突白名单", "Hotkey conflict whitelist"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.conflict_text)
+                    .hint_text(lang.pick(
+                        "如 YoudaoDict.exe, Spotify.exe（可留空）",
+                        "e.g. YoudaoDict.exe, Spotify.exe (optional)",
+                    ))
+                    .desired_width(320.0),
+            );
+        });
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "留空 = 热键被占用时只提示、绝不结束任何程序；填写后仅当你在提示卡里点「关闭它们并重试」并确认，才会结束这些白名单进程。",
+                "Empty = only show a prompt when the hotkey is taken, never end any program; when filled in, these whitelisted processes are only ended after you click \"Close them & retry\" on the prompt card and confirm.",
+            ))
+            .size(12.0)
+            .weak(),
+        );
+
+        ui.label(tr(
+            lang,
+            format!("设置文件：{}", settings::settings_path().display()),
+            format!("Settings file: {}", settings::settings_path().display()),
+        ));
+        ui.label(tr(
+            lang,
+            format!(
+                "生词本：{}",
+                settings::wordbook_path_for(&self.draft).display()
+            ),
+            format!(
+                "Wordbook: {}",
+                settings::wordbook_path_for(&self.draft).display()
+            ),
+        ));
+
+        ui.add_space(12.0);
+        ui.separator();
         ui.add_space(6.0);
         ui.label(
-            egui::RichText::new("提示：API Key 只保存在本机的 settings.json 里，不会上传到别处。")
+            egui::RichText::new(lang.pick("查询与缓存", "Lookups & cache"))
+                .strong()
+                .size(15.0),
+        );
+        ui.add_space(2.0);
+        self.refresh_stats();
+        ui.label(tr(
+            lang,
+            format!(
+                "查询：今日 {} 次 / 累计 {} 次；输出 token：今日 {} / 累计 {}",
+                self.stats.today_queries,
+                self.stats.total_queries,
+                self.stats.today_output_tokens,
+                self.stats.total_output_tokens
+            ),
+            format!(
+                "Lookups: today {} / total {}; output tokens: today {} / total {}",
+                self.stats.today_queries,
+                self.stats.total_queries,
+                self.stats.today_output_tokens,
+                self.stats.total_output_tokens
+            ),
+        ));
+        ui.horizontal(|ui| {
+            ui.label(tr(
+                lang,
+                format!("查询缓存：{} 条（命中 0 token）", self.cache_entries),
+                format!(
+                    "Lookup cache: {} entries (cache hits cost 0 tokens)",
+                    self.cache_entries
+                ),
+            ));
+            if ui
+                .button(lang.pick("清除查询缓存", "Clear lookup cache"))
+                .clicked()
+            {
+                match self.wordbook.cache_clear() {
+                    Ok(n) => {
+                        self.stats_loaded = false;
+                        self.status = Status::info(tr(
+                            lang,
+                            format!("已清除 {n} 条查询缓存（生词本与查词统计不受影响）"),
+                            format!(
+                                "Cleared {n} lookup cache entries (word book and lookup stats are unaffected)"
+                            ),
+                        ));
+                    }
+                    Err(e) => {
+                        self.status = Status::error(tr(
+                            lang,
+                            format!("清除查询缓存失败：{e}"),
+                            format!("Failed to clear the lookup cache: {e}"),
+                        ))
+                    }
+                }
+            }
+            if ui
+                .button(lang.pick("清除音频缓存", "Clear audio cache"))
+                .clicked()
+            {
+                match crate::tts::clear_audio_cache() {
+                    Ok(n) => {
+                        self.status = Status::info(tr(
+                            lang,
+                            format!("已清除 {n} 个音频缓存文件"),
+                            format!("Cleared {n} cached audio files"),
+                        ));
+                    }
+                    Err(e) => {
+                        self.status = Status::error(tr(
+                            lang,
+                            format!("清除音频缓存失败：{e}"),
+                            format!("Failed to clear the audio cache: {e}"),
+                        ))
+                    }
+                }
+            }
+        });
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "缓存只保存成功的解释（被截断的结果不缓存）；清缓存不影响生词本。",
+                "Only successful explanations are cached (truncated results are not); clearing the cache does not affect the word book.",
+            ))
+                .size(12.0)
+                .weak(),
+        );
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "提示：API Key 只保存在本机的 settings.json 里，不会上传到别处。",
+                "Note: the API key is stored only in the local settings.json and is never uploaded anywhere else.",
+            ))
                 .size(12.0)
                 .weak(),
         );
         if let Some(env_key) = settings::env_api_key() {
             if self.draft.api_key.trim() == env_key {
                 ui.label(
-                    egui::RichText::new(
+                    egui::RichText::new(lang.pick(
                         "当前 API Key 来自环境变量 DEEPSEEK_API_KEY：只在本次运行使用，保存设置时不会写进 settings.json。",
-                    )
+                        "The current API key comes from the DEEPSEEK_API_KEY environment variable: it is used only for this run and is not written to settings.json when settings are saved.",
+                    ))
                     .size(12.0)
                     .weak(),
                 );
             }
         }
+        });
     }
 
     fn test_connection(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
         self.testing = true;
-        self.status = Status::info("正在测试连接…");
+        self.status = Status::info(lang.pick("正在测试连接…", "Testing connection…"));
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let settings = self.settings.clone();
@@ -1262,6 +2574,7 @@ impl eframe::App for LexiCodeApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // 窗口隐藏到托盘时 eframe 不跑 `ui()`，只跑 `logic()`；消息轮询、托盘请求、
         // 关闭拦截都必须放在这里，否则隐藏后后台的查词结果和托盘点击都没有反应。
+        self.sync_theme(ctx);
         self.poll_worker(ctx);
 
         if self.start_hidden {
@@ -1290,9 +2603,13 @@ impl eframe::App for LexiCodeApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.sync_theme(&ctx);
         self.apply_window_prefs(&ctx);
 
         egui::Panel::top("lexicode_top").show(ui, |ui| self.top_bar(ui));
+        if self.show_hotkey_prompt && self.current_hotkey.is_none() {
+            egui::Panel::top("lexicode_hotkey_prompt").show(ui, |ui| self.hotkey_prompt(ui, &ctx));
+        }
         egui::Panel::bottom("lexicode_bottom").show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Lookup => self.lookup_tab(ui, &ctx),
@@ -1304,24 +2621,90 @@ impl eframe::App for LexiCodeApp {
 
 // ---------------------------------------------------------------------- helpers
 
+/// 界面文案二选一：默认（zh-CN）用中文，英文界面用英文。
+fn tr(lang: Lang, zh: impl Into<String>, en: impl Into<String>) -> String {
+    if lang.is_en() {
+        en.into()
+    } else {
+        zh.into()
+    }
+}
+
+/// 回答档位在界面上的名字（简洁 / Compact、详解 / Detailed）。
+fn answer_style_label(style: AnswerStyle, lang: Lang) -> &'static str {
+    match style {
+        AnswerStyle::Compact => lang.pick("简洁", "Compact"),
+        AnswerStyle::Detailed => lang.pick("详解", "Detailed"),
+    }
+}
+
+/// 设置页主题下拉选项的名字（比 `Theme::label()` 多了「跟随系统」的明确说法）。
+fn theme_choice_label(theme: Theme, lang: Lang) -> &'static str {
+    match theme {
+        Theme::Auto => lang.pick("跟随系统", "Follow system"),
+        Theme::Light => lang.pick("浅色", "Light"),
+        Theme::Dark => lang.pick("深色", "Dark"),
+    }
+}
+
+/// 数据目录迁移的结果，保存设置时按当前界面语言拼进状态栏。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DataDirNote {
+    /// 目标目录已有 `wordbook.db`：沿用目标现有数据，不覆盖。
+    ExistingTarget,
+    /// 已把生词本（和/或音频缓存）复制过去。
+    Copied,
+    /// 在新目录里新建了空生词本。
+    Created,
+}
+
+fn data_dir_note_text(note: DataDirNote, lang: Lang) -> &'static str {
+    match note {
+        DataDirNote::ExistingTarget => lang.pick(
+            "目标目录已有 wordbook.db，已沿用目标目录现有数据（旧目录保留）",
+            "the target directory already has wordbook.db; using its existing data (old directory kept)",
+        ),
+        DataDirNote::Copied => lang.pick(
+            "已复制生词本与音频缓存到新目录（旧目录保留）",
+            "copied the word book and audio cache to the new directory (old directory kept)",
+        ),
+        DataDirNote::Created => lang.pick(
+            "已在新目录创建生词本",
+            "created a new word book in the new directory",
+        ),
+    }
+}
+
 /// 真正去动 `GlobalHotKeyManager` 的那一步（不碰 `self`；注册失败时把旧键注册回去）。
 ///
-/// 返回 `Err((中文错误, 现在仍然生效的热键))`。
+/// 返回 `Err((错误信息, 现在仍然生效的热键))`；`hotkey::describe_register_error` 的文案保留中文。
 fn try_switch_hotkey(
     manager: Option<&GlobalHotKeyManager>,
     old: Option<HotkeySpec>,
     spec: HotkeySpec,
+    lang: Lang,
 ) -> Result<(), (String, Option<HotkeySpec>)> {
     let label = spec.display();
     let Some(manager) = manager else {
         return Err((
-            "全局热键管理器初始化失败，无法注册热键（重启程序再试）".to_string(),
+            lang.pick(
+                "全局热键管理器初始化失败，无法注册热键（重启程序再试）",
+                "The global hotkey manager failed to initialize, so the hotkey cannot be registered (restart the app and try again)",
+            )
+            .to_string(),
             None,
         ));
     };
     if let Some(old) = old {
         if let Err(e) = manager.unregister(old.to_hotkey()) {
-            return Err((format!("注销旧热键 {} 失败：{e}", old.display()), Some(old)));
+            return Err((
+                tr(
+                    lang,
+                    format!("注销旧热键 {} 失败：{e}", old.display()),
+                    format!("Failed to unregister the old hotkey {}: {e}", old.display()),
+                ),
+                Some(old),
+            ));
         }
     }
     match manager.register(spec.to_hotkey()) {
@@ -1331,13 +2714,24 @@ fn try_switch_hotkey(
             match old {
                 Some(old) => match manager.register(old.to_hotkey()) {
                     Ok(()) => Err((
-                        format!("{base}（已保留旧热键 {}）", old.display()),
+                        tr(
+                            lang,
+                            format!("{base}（已保留旧热键 {}）", old.display()),
+                            format!("{base} (kept the old hotkey {})", old.display()),
+                        ),
                         Some(old),
                     )),
                     Err(_) => Err((
-                        format!(
-                            "{base}；旧热键 {} 也没能恢复，请换一个组合再试",
-                            old.display()
+                        tr(
+                            lang,
+                            format!(
+                                "{base}；旧热键 {} 也没能恢复，请换一个组合再试",
+                                old.display()
+                            ),
+                            format!(
+                                "{base}; the old hotkey {} could not be restored either — please try another combination",
+                                old.display()
+                            ),
                         ),
                         None,
                     )),
@@ -1346,21 +2740,6 @@ fn try_switch_hotkey(
             }
         }
     }
-}
-
-fn configure_style(ctx: &egui::Context) {
-    ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        for widget in [
-            &mut style.visuals.widgets.inactive,
-            &mut style.visuals.widgets.hovered,
-            &mut style.visuals.widgets.active,
-            &mut style.visuals.widgets.open,
-        ] {
-            widget.corner_radius = egui::CornerRadius::same(6);
-        }
-    });
 }
 
 /// 把主窗口恢复到前台（不依赖 egui 的 `update()`，可以在后台线程里调用）。
@@ -1452,6 +2831,42 @@ fn sync_window_frame_native(resizable: bool) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
     }
+}
+
+/// 结果上方那一行「档位 · 本次输入 X / 输出 Y tokens（缓存命中 Z）」（C-续5）；
+/// 没有 usage 且不是缓存的旧结果返回 `None`（不显示）。
+fn format_usage_line(
+    style: AnswerStyle,
+    is_text: bool,
+    usage: Option<llm::Usage>,
+    cached: bool,
+    lang: Lang,
+) -> Option<String> {
+    let label = if is_text {
+        lang.pick("整句翻译", "Sentence translation")
+    } else {
+        answer_style_label(style, lang)
+    };
+    if cached {
+        return Some(tr(
+            lang,
+            format!("{label} · 缓存命中（0 token）"),
+            format!("{label} · cache hit (0 tokens)"),
+        ));
+    }
+    usage.map(|u| {
+        tr(
+            lang,
+            format!(
+                "{label} · 本次输入 {} / 输出 {} tokens（缓存命中 {}）",
+                u.prompt_tokens, u.completion_tokens, u.prompt_cache_hit_tokens
+            ),
+            format!(
+                "{label} · this request: {} input / {} output tokens (cache hits: {})",
+                u.prompt_tokens, u.completion_tokens, u.prompt_cache_hit_tokens
+            ),
+        )
+    })
 }
 
 /// Normalize text captured from another application.

@@ -4,8 +4,8 @@
 //! they only exercise pure functions, constants, and JSON (de)serialization.
 
 use lexicode::settings::{
-    app_data_dir, settings_path, wordbook_path, Settings, APP_DIR_NAME, DEFAULT_BASE_URL,
-    DEFAULT_MODEL,
+    app_data_dir, settings_path, wordbook_path, AnswerStyle, Settings, APP_DIR_NAME,
+    DEFAULT_BASE_URL, DEFAULT_MODEL,
 };
 
 #[test]
@@ -14,9 +14,16 @@ fn defaults_match_the_documented_configuration() {
     assert!(settings.api_key.is_empty());
     assert_eq!(settings.base_url, "https://api.deepseek.com");
     assert_eq!(settings.model, "deepseek-flash");
-    assert_eq!(settings.max_tokens, 1200);
+    assert_eq!(settings.max_tokens, 800);
     assert!((settings.temperature - 0.2).abs() < f32::EPSILON);
     assert!(!settings.auto_save);
+    assert_eq!(settings.answer_style, AnswerStyle::Compact);
+    assert_eq!(settings.explain_language, "zh-CN");
+    assert!(settings.data_dir.is_empty());
+    assert!(settings.tts_cache);
+    assert!(settings.conflict_processes.is_empty());
+    assert_eq!(settings.theme, "auto");
+    assert_eq!(settings.ui_language, "zh-CN");
     assert!(!settings.pinned);
     assert!(!settings.fixed_size);
     assert_eq!(settings.hotkey, "Ctrl+Alt+D");
@@ -103,6 +110,13 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
         fixed_size: true,
         hotkey: "Ctrl+Alt+D".to_string(),
         start_with_windows: true,
+        answer_style: AnswerStyle::Detailed,
+        explain_language: "en-US".to_string(),
+        data_dir: "C:\\LexiCodeData".to_string(),
+        tts_cache: false,
+        conflict_processes: vec!["YoudaoDict.exe".to_string()],
+        theme: "dark".to_string(),
+        ui_language: "en-US".to_string(),
     };
     let text = serde_json::to_string_pretty(&original).expect("serialize settings");
     let parsed: Settings = serde_json::from_str(&text).expect("deserialize settings");
@@ -119,8 +133,15 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
     assert_eq!(partial.api_key, "sk-test");
     assert_eq!(partial.base_url, "https://example.test/v1");
     assert_eq!(partial.model, DEFAULT_MODEL);
-    assert_eq!(partial.max_tokens, 1200);
+    assert_eq!(partial.max_tokens, 800);
     assert!(!partial.auto_save);
+    assert_eq!(partial.answer_style, AnswerStyle::Compact);
+    assert_eq!(partial.explain_language, "zh-CN");
+    assert!(partial.data_dir.is_empty());
+    assert!(partial.tts_cache);
+    assert!(partial.conflict_processes.is_empty());
+    assert_eq!(partial.theme, "auto");
+    assert_eq!(partial.ui_language, "zh-CN");
     // 老版本 settings.json 没有 pinned / fixed_size，反序列化后应为 false。
     assert!(!partial.pinned);
     assert!(!partial.fixed_size);

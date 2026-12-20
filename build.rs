@@ -30,11 +30,23 @@ fn main() {
     let rc_file = out_dir.join("lexicode.rc");
     let res_file = out_dir.join("lexicode.res");
     let ico_for_rc = ico.to_string_lossy().replace('\\', "\\\\");
+    let pkg_version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+    let mut version_parts: Vec<u32> = pkg_version
+        .split('.')
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    while version_parts.len() < 4 {
+        version_parts.push(0);
+    }
+    let numeric_version = format!(
+        "{},{},{},{}",
+        version_parts[0], version_parts[1], version_parts[2], version_parts[3]
+    );
     let rc_text = format!(
         "1 ICON \"{ico_for_rc}\"\n\
          1 VERSIONINFO\n\
-         FILEVERSION 0,1,0,0\n\
-         PRODUCTVERSION 0,1,0,0\n\
+         FILEVERSION {numeric_version}\n\
+         PRODUCTVERSION {numeric_version}\n\
          FILEOS 0x40004L\n\
          FILETYPE 0x1L\n\
          BEGIN\n\
@@ -45,8 +57,8 @@ fn main() {
                VALUE \"FileDescription\", \"LexiCode - AI programming dictionary\"\n\
                VALUE \"ProductName\", \"LexiCode\"\n\
                VALUE \"OriginalFilename\", \"lexicode.exe\"\n\
-               VALUE \"FileVersion\", \"0.1.0\"\n\
-               VALUE \"ProductVersion\", \"0.1.0\"\n\
+               VALUE \"FileVersion\", \"{pkg_version}\"\n\
+               VALUE \"ProductVersion\", \"{pkg_version}\"\n\
              END\n\
            END\n\
            BLOCK \"VarFileInfo\"\n\

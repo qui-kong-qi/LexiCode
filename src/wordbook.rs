@@ -14,6 +14,22 @@ pub struct WordEntry {
     pub updated_at: String,
 }
 
+/// 查询缓存命中内容（C-续6）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CachedAnswer {
+    pub markdown: String,
+    pub finish_reason: String,
+}
+
+/// 设置页「数据」区的查询/输出 token 统计（C-续5）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LookupStats {
+    pub total_queries: i64,
+    pub total_output_tokens: i64,
+    pub today_queries: i64,
+    pub today_output_tokens: i64,
+}
+
 pub struct Wordbook {
     conn: Connection,
 }
@@ -45,7 +61,31 @@ impl Wordbook {
                 created_at  TEXT NOT NULL,
                 updated_at  TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_words_updated ON words(updated_at DESC);",
+            CREATE INDEX IF NOT EXISTS idx_words_updated ON words(updated_at DESC);
+            CREATE TABLE IF NOT EXISTS lookup_cache (
+                term           TEXT NOT NULL,
+                style          TEXT NOT NULL,
+                model          TEXT NOT NULL,
+                language       TEXT NOT NULL DEFAULT 'zh-CN',
+                prompt_version TEXT NOT NULL,
+                markdown       TEXT NOT NULL,
+                finish_reason  TEXT NOT NULL DEFAULT '',
+                created_at     TEXT NOT NULL,
+                last_used_at   TEXT NOT NULL,
+                hit_count      INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (term, style, model, language, prompt_version)
+            );
+            CREATE TABLE IF NOT EXISTS lookups (
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                term               TEXT NOT NULL,
+                style              TEXT NOT NULL,
+                model              TEXT NOT NULL,
+                prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+                completion_tokens  INTEGER NOT NULL DEFAULT 0,
+                cache_hit_tokens   INTEGER NOT NULL DEFAULT 0,
+                created_at         TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);",
         )
         .context("初始化生词本数据表失败")?;
         Ok(Self { conn })
@@ -121,6 +161,152 @@ impl Wordbook {
             .conn
             .query_row("SELECT COUNT(*) FROM words", [], |row| row.get(0))?;
         Ok(n)
+    }
+
+    // ---- 查询缓存（C-续6）与查询记账（C-续5） ----
+
+    /// 读查询缓存；命中时 `hit_count + 1`、刷新 `last_used_at`。
+    pub fn cache_get(
+        &self,
+        term: &str,
+        style: &str,
+        model: &str,
+        language: &str,
+        prompt_version: &str,
+    ) -> Result<Option<CachedAnswer>> {
+        let now = now_string();
+        let row: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT markdown, finish_reason FROM lookup_cache
+                 WHERE term = ?1 AND style = ?2 AND model = ?3 AND language = ?4
+                   AND prompt_version = ?5",
+                params![term, style, model, language, prompt_version],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((markdown, finish_reason)) = row {
+            self.conn.execute(
+                "UPDATE lookup_cache SET hit_count = hit_count + 1, last_used_at = ?1
+                 WHERE term = ?2 AND style = ?3 AND model = ?4 AND language = ?5
+                   AND prompt_version = ?6",
+                params![now, term, style, model, language, prompt_version],
+            )?;
+            return Ok(Some(CachedAnswer {
+                markdown,
+                finish_reason,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// 写查询缓存（存在则覆盖并清零命中计数）。截断的结果不要写进来（`finish_reason == "length"`）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn cache_put(
+        &self,
+        term: &str,
+        style: &str,
+        model: &str,
+        language: &str,
+        prompt_version: &str,
+        markdown: &str,
+        finish_reason: &str,
+    ) -> Result<()> {
+        let now = now_string();
+        self.conn.execute(
+            "INSERT INTO lookup_cache
+                 (term, style, model, language, prompt_version, markdown, finish_reason,
+                  created_at, last_used_at, hit_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 0)
+             ON CONFLICT(term, style, model, language, prompt_version) DO UPDATE SET
+                 markdown      = excluded.markdown,
+                 finish_reason = excluded.finish_reason,
+                 created_at    = excluded.created_at,
+                 last_used_at  = excluded.last_used_at,
+                 hit_count     = 0",
+            params![
+                term,
+                style,
+                model,
+                language,
+                prompt_version,
+                markdown,
+                finish_reason,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn cache_count(&self) -> Result<i64> {
+        let n = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM lookup_cache", [], |row| row.get(0))?;
+        Ok(n)
+    }
+
+    /// 清空查询缓存（不动生词本、不动记账表）；返回删除条数。
+    pub fn cache_clear(&self) -> Result<usize> {
+        let n = self.conn.execute("DELETE FROM lookup_cache", [])?;
+        Ok(n)
+    }
+
+    /// 把 WAL 里的改动并回主库文件（D-续1 复制数据库前调用，保证副本完整）。
+    pub fn checkpoint(&self) -> Result<()> {
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+
+    /// 记一次成功查询（含缓存命中：token 记 0；不含失败）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_lookup(
+        &self,
+        term: &str,
+        style: &str,
+        model: &str,
+        prompt_tokens: u32,
+        completion_tokens: u32,
+        cache_hit_tokens: u32,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO lookups
+                 (term, style, model, prompt_tokens, completion_tokens, cache_hit_tokens, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                term,
+                style,
+                model,
+                prompt_tokens,
+                completion_tokens,
+                cache_hit_tokens,
+                now_string()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 今日 / 累计查询次数与输出 token 合计（设置页「数据」区展示）。
+    pub fn lookup_stats(&self) -> Result<LookupStats> {
+        let today = now_string()[..10].to_string();
+        let row = self.conn.query_row(
+            "SELECT
+                COUNT(*),
+                COALESCE(SUM(completion_tokens), 0),
+                COALESCE(SUM(CASE WHEN substr(created_at, 1, 10) = ?1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN substr(created_at, 1, 10) = ?1 THEN completion_tokens ELSE 0 END), 0)
+             FROM lookups",
+            params![today],
+            |row| {
+                Ok(LookupStats {
+                    total_queries: row.get(0)?,
+                    total_output_tokens: row.get(1)?,
+                    today_queries: row.get(2)?,
+                    today_output_tokens: row.get(3)?,
+                })
+            },
+        )?;
+        Ok(row)
     }
 
     /// Export as UTF-8 CSV with a header row: term, explanation, created_at, updated_at.
@@ -658,5 +844,110 @@ mod tests {
         assert_eq!(wb.count().unwrap(), 2);
         assert_eq!(wb.find("alpha").unwrap().unwrap().explanation, "新解释");
         assert_eq!(wb.find("beta").unwrap().unwrap().explanation, "第二行");
+    }
+
+    // ---- 查询缓存（C-续6）与记账（C-续5） ----
+
+    #[test]
+    fn cache_roundtrip_respects_key_and_counts_hits() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        assert!(wb
+            .cache_get("borrow", "compact", "deepseek-flash", "zh-CN", "v3")
+            .unwrap()
+            .is_none());
+
+        wb.cache_put(
+            "borrow",
+            "compact",
+            "deepseek-flash",
+            "zh-CN",
+            "v3",
+            "### 词义\n借",
+            "stop",
+        )
+        .unwrap();
+        let hit = wb
+            .cache_get("borrow", "compact", "deepseek-flash", "zh-CN", "v3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.markdown, "### 词义\n借");
+        assert_eq!(hit.finish_reason, "stop");
+        assert_eq!(wb.cache_count().unwrap(), 1);
+
+        // 风格 / 模型 / 语言 / 提示词版本不同都不算命中。
+        assert!(wb
+            .cache_get("borrow", "detailed", "deepseek-flash", "zh-CN", "v3")
+            .unwrap()
+            .is_none());
+        assert!(wb
+            .cache_get("borrow", "compact", "other-model", "zh-CN", "v3")
+            .unwrap()
+            .is_none());
+        assert!(wb
+            .cache_get("borrow", "compact", "deepseek-flash", "en-US", "v3")
+            .unwrap()
+            .is_none());
+        assert!(wb
+            .cache_get("borrow", "compact", "deepseek-flash", "zh-CN", "v4")
+            .unwrap()
+            .is_none());
+
+        // 覆盖写回后命中计数清零。
+        wb.cache_put(
+            "borrow",
+            "compact",
+            "deepseek-flash",
+            "zh-CN",
+            "v3",
+            "### 词义\n借入",
+            "stop",
+        )
+        .unwrap();
+        let hit = wb
+            .cache_get("borrow", "compact", "deepseek-flash", "zh-CN", "v3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.markdown, "### 词义\n借入");
+        assert_eq!(wb.cache_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn cache_clear_leaves_wordbook_and_lookups_intact() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        wb.upsert("borrow", "借").unwrap();
+        wb.cache_put("borrow", "compact", "m", "zh-CN", "v3", "x", "stop")
+            .unwrap();
+        wb.record_lookup("borrow", "compact", "m", 10, 20, 0)
+            .unwrap();
+
+        assert_eq!(wb.cache_clear().unwrap(), 1);
+        assert_eq!(wb.cache_count().unwrap(), 0);
+        assert_eq!(wb.count().unwrap(), 1);
+        assert_eq!(wb.lookup_stats().unwrap().total_queries, 1);
+    }
+
+    #[test]
+    fn lookup_stats_sum_tokens_and_today() {
+        let wb = Wordbook::open_in_memory().unwrap();
+        assert_eq!(
+            wb.lookup_stats().unwrap(),
+            LookupStats {
+                total_queries: 0,
+                total_output_tokens: 0,
+                today_queries: 0,
+                today_output_tokens: 0,
+            }
+        );
+
+        wb.record_lookup("a", "compact", "m", 100, 50, 20).unwrap();
+        wb.record_lookup("b", "detailed", "m", 200, 300, 0).unwrap();
+        // 缓存命中记 0 token，但查询次数 +1。
+        wb.record_lookup("c", "compact", "m", 0, 0, 0).unwrap();
+
+        let stats = wb.lookup_stats().unwrap();
+        assert_eq!(stats.total_queries, 3);
+        assert_eq!(stats.total_output_tokens, 350);
+        assert_eq!(stats.today_queries, 3);
+        assert_eq!(stats.today_output_tokens, 350);
     }
 }

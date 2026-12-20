@@ -1,14 +1,41 @@
 //! OpenAI-compatible chat completion client used to explain terms.
 
-use crate::settings::Settings;
+use crate::settings::{AnswerStyle, Settings};
 use crate::term::{normalize_term, split_identifier};
 use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-const SYSTEM_PROMPT: &str = r#"你是一名资深程序员兼英语词典编辑。用户会给你一个英文单词、短语，或来自代码里的标识符（可能是 camelCase、snake_case、缩写、领域复合词）。
+/// 提示词/缓存格式版本：改了系统提示词、输出结构或缓存 key 组成时递增，
+/// 让旧的查询缓存自然失效（C-续6 的 `lookup_cache.prompt_version`）。
+pub const PROMPT_VERSION: &str = "v3-2026-12-20";
 
-请用简体中文解释，并严格按下面的 Markdown 结构输出，不要输出任何开场白或结束语：
+const SYSTEM_PROMPT_COMPACT: &str = r#"你是一名资深程序员兼英语词典编辑。用户会给你一个英文单词、短语，或来自代码里的标识符（可能是 camelCase、snake_case、缩写、领域复合词）。
+
+请严格按下面的 Markdown 结构输出，不要输出任何开场白或结束语：
+
+### 词义
+<用 1 到 2 句话说明它是什么、常见含义是什么>
+
+### 拆分
+- 若输入是编程标识符：逐个列出拆分出的词根并给出含义，例如 `get`（获取）+ `User`（用户）+ `By`（按）+ `Id`（标识符）
+- 若输入是普通单词：给出词根 / 词缀与构词方式
+- 若确实无法拆分：写「无需拆分」
+
+### 编程语境
+<在编程或工程里它指什么、通常出现在哪里，1 到 2 句>
+
+要求：
+- 全文控制在 150 到 250 字，信息密度高，不写空话。
+- 不要写「易混与示例」、不要贴代码块、不要客套或重复用户输入。
+- 输入是代码标识符时，必须把拆分出来的每一段都解释清楚。
+- 输入是中文时，给出对应的英文表达和用法。
+- 不确定的冷门缩写要明确说「不确定」，不要编造。"#;
+
+const SYSTEM_PROMPT_DETAILED: &str = r#"你是一名资深程序员兼英语词典编辑。用户会给你一个英文单词、短语，或来自代码里的标识符（可能是 camelCase、snake_case、缩写、领域复合词）。
+
+请严格按下面的 Markdown 结构输出，不要输出任何开场白或结束语：
 
 ### 一句话
 <一句话说清楚它是什么，不超过 30 字>
@@ -40,7 +67,7 @@ const SYSTEM_PROMPT: &str = r#"你是一名资深程序员兼英语词典编辑�
 
 const SYSTEM_PROMPT_TEXT: &str = r#"你是一名专业的翻译兼技术编辑。用户会给你一段中文或英文文本（通常来自技术文档、代码注释、界面文案或聊天记录）。
 
-请用简体中文输出，并严格按下面的 Markdown 结构，不要输出任何开场白或结束语：
+请严格按下面的 Markdown 结构输出，不要输出任何开场白或结束语：
 
 ### 翻译
 <若输入是英文或其它外语：给出通顺、准确、保留技术术语原文的简体中文翻译；若输入本身就是中文：给出对应的英文翻译>
@@ -56,14 +83,35 @@ const SYSTEM_PROMPT_TEXT: &str = r#"你是一名专业的翻译兼技术编辑�
 - 全文控制在 300 到 600 字，信息密度高，不写空话。
 - 不确定的地方明确说明，不要编造。"#;
 
+/// 一次成功请求的 token 用量（OpenAI 兼容 `usage` 字段；DeepSeek 额外返回缓存命中数）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Usage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub total_tokens: u32,
+    /// DeepSeek：命中上下文缓存的输入 token 数（¥0.02/M 那部分），其它网关通常为 0。
+    pub prompt_cache_hit_tokens: u32,
+    /// DeepSeek：未命中缓存的输入 token 数。
+    pub prompt_cache_miss_tokens: u32,
+}
+
+/// 一次解释/翻译的结果：Markdown + 结束原因 + token 用量。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explanation {
+    pub markdown: String,
+    pub finish_reason: String,
+    pub usage: Option<Usage>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ExplainMode {
     Term,
     Text,
 }
 
-/// Ask the configured model to explain `raw_term`; returns Markdown text.
-pub fn explain(settings: &Settings, raw_term: &str) -> Result<String> {
+/// 解释一个单词/标识符；`style` 决定用简洁还是详解提示词与 `max_tokens` 上限。
+pub fn explain(settings: &Settings, raw_term: &str, style: AnswerStyle) -> Result<Explanation> {
     let term = normalize_term(raw_term);
     if term.is_empty() {
         bail!("没有可查询的词条");
@@ -71,11 +119,11 @@ pub fn explain(settings: &Settings, raw_term: &str) -> Result<String> {
     if term.chars().count() > 200 {
         bail!("词条太长（上限 200 字符），请只选一个单词或标识符");
     }
-    explain_request(settings, &term, ExplainMode::Term)
+    explain_request(settings, &term, ExplainMode::Term, style)
 }
 
 /// Translate a sentence or paragraph and explain the technical terms it contains.
-pub fn explain_text(settings: &Settings, raw_text: &str) -> Result<String> {
+pub fn explain_text(settings: &Settings, raw_text: &str) -> Result<Explanation> {
     let text = raw_text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         bail!("没有可翻译的文本");
@@ -83,25 +131,60 @@ pub fn explain_text(settings: &Settings, raw_text: &str) -> Result<String> {
     if text.chars().count() > 4000 {
         bail!("文本太长（上限 4000 字符），请缩短后重试");
     }
-    explain_request(settings, &text, ExplainMode::Text)
+    explain_request(settings, &text, ExplainMode::Text, settings.answer_style)
 }
 
-fn explain_request(settings: &Settings, content: &str, mode: ExplainMode) -> Result<String> {
+/// 实际发给接口的 `max_tokens`：简洁档最多 600；文本翻译与详解档用设置值。
+fn effective_max_tokens(settings: &Settings, mode: ExplainMode, style: AnswerStyle) -> u32 {
+    match (mode, style) {
+        (ExplainMode::Term, AnswerStyle::Compact) => settings.max_tokens.clamp(1, 600),
+        _ => settings.max_tokens.max(1),
+    }
+}
+
+/// 语言代码 → 人类可读语言名（如 `en-US` → `English`）。
+pub fn explain_language_name(code: &str) -> &'static str {
+    crate::settings::EXPLAIN_LANGUAGES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, name)| *name)
+        .unwrap_or("简体中文")
+}
+
+fn language_instruction(code: &str) -> String {
+    let name = explain_language_name(code);
+    format!(
+        "输出语言：{name}（{code}）。请用该语言输出全部解释；词条、标识符拆分与代码片段保持原文。"
+    )
+}
+
+fn explain_request(
+    settings: &Settings,
+    content: &str,
+    mode: ExplainMode,
+    style: AnswerStyle,
+) -> Result<Explanation> {
     validate(settings)?;
 
-    let system = match mode {
-        ExplainMode::Term => SYSTEM_PROMPT,
-        ExplainMode::Text => SYSTEM_PROMPT_TEXT,
+    let system_base = match (mode, style) {
+        (ExplainMode::Term, AnswerStyle::Compact) => SYSTEM_PROMPT_COMPACT,
+        (ExplainMode::Term, AnswerStyle::Detailed) => SYSTEM_PROMPT_DETAILED,
+        (ExplainMode::Text, _) => SYSTEM_PROMPT_TEXT,
     };
+    let system = format!(
+        "{system_base}\n\n{}",
+        language_instruction(&settings.explain_language)
+    );
     let user = match mode {
-        ExplainMode::Term => build_user_prompt(content),
+        ExplainMode::Term => build_user_prompt(content, style, &settings.explain_language),
         ExplainMode::Text => build_text_prompt(content),
     };
     let messages = json!([
         { "role": "system", "content": system },
         { "role": "user", "content": user },
     ]);
-    let value = request(settings, messages, settings.max_tokens)?;
+    let max_tokens = effective_max_tokens(settings, mode, style);
+    let value = request(settings, messages, max_tokens)?;
 
     let content = value["choices"][0]["message"]["content"]
         .as_str()
@@ -115,15 +198,53 @@ fn explain_request(settings: &Settings, content: &str, mode: ExplainMode) -> Res
         bail!("模型返回了空内容，请稍后重试");
     }
 
+    let finish_reason = value["choices"][0]["finish_reason"]
+        .as_str()
+        .unwrap_or("stop")
+        .to_string();
+    let usage = parse_usage(&value);
+
     // 内容非空但被 max_tokens 截断时不报错，但要在末尾提醒一句，否则用户只会看到
     // 一段写到一半的解释。
-    if value["choices"][0]["finish_reason"].as_str() == Some("length") {
-        return Ok(format!(
-            "{content}\n\n⚠️ 输出达到 max_tokens 上限，可能被截断：把设置里的 max_tokens 调大后点「重新解释」。"
-        ));
-    }
+    let markdown = if finish_reason == "length" {
+        format!(
+            "{content}\n\n⚠️ 输出达到 max_tokens 上限，可能被截断：把设置里的 max_tokens 调大后点「重新解释」，或切换到「详解」。"
+        )
+    } else {
+        content.to_string()
+    };
 
-    Ok(content.to_string())
+    Ok(Explanation {
+        markdown,
+        finish_reason,
+        usage,
+    })
+}
+
+/// 解析响应里的 `usage`；老网关/缺字段时返回 `None`（不把成功响应当失败）。
+fn parse_usage(value: &Value) -> Option<Usage> {
+    let usage = value.get("usage")?;
+    if !usage.is_object() {
+        return None;
+    }
+    let read = |key: &str| usage[key].as_u64().unwrap_or(0) as u32;
+    let prompt_tokens = read("prompt_tokens");
+    let completion_tokens = read("completion_tokens");
+    let total_tokens = {
+        let total = read("total_tokens");
+        if total == 0 {
+            prompt_tokens.saturating_add(completion_tokens)
+        } else {
+            total
+        }
+    };
+    Some(Usage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+        prompt_cache_hit_tokens: read("prompt_cache_hit_tokens"),
+        prompt_cache_miss_tokens: read("prompt_cache_miss_tokens"),
+    })
 }
 
 /// Send a 1-token request to check whether the Key / Base URL / model combination works.
@@ -234,13 +355,23 @@ fn post(
     Ok((status, body))
 }
 
-fn build_user_prompt(term: &str) -> String {
+fn build_user_prompt(term: &str, style: AnswerStyle, language: &str) -> String {
     let words = split_identifier(term);
-    if words.len() > 1 {
+    let mut prompt = if words.len() > 1 {
         format!("词条：{term}\n标识符拆分推测：{}", words.join(" / "))
     } else {
         format!("词条：{term}")
+    };
+    let name = explain_language_name(language);
+    match style {
+        AnswerStyle::Compact => prompt.push_str(&format!(
+            "\n输出语言：{name}（{language}）。请按「简洁」结构回答（150–250 字）：词义 1–2 句、拆分、编程语境 1–2 句；不要易混示例、不要代码块、不要客套。"
+        )),
+        AnswerStyle::Detailed => prompt.push_str(&format!(
+            "\n输出语言：{name}（{language}）。请按「详解」结构完整回答（200–400 字）。"
+        )),
     }
+    prompt
 }
 
 fn build_text_prompt(text: &str) -> String {
@@ -271,14 +402,82 @@ mod tests {
 
     #[test]
     fn prompt_mentions_split_guess_for_identifiers() {
-        let prompt = build_user_prompt("getUserById");
+        let prompt = build_user_prompt("getUserById", AnswerStyle::Detailed, "zh-CN");
         assert!(prompt.contains("get / User / By / Id"), "prompt = {prompt}");
+        assert!(prompt.contains("详解"), "prompt = {prompt}");
     }
 
     #[test]
     fn prompt_has_no_split_guess_for_simple_words() {
-        let prompt = build_user_prompt("borrow");
-        assert_eq!(prompt, "词条：borrow");
+        let prompt = build_user_prompt("borrow", AnswerStyle::Compact, "zh-CN");
+        assert!(prompt.starts_with("词条：borrow"), "prompt = {prompt}");
+        assert!(prompt.contains("简洁"), "prompt = {prompt}");
+        assert!(!prompt.contains("标识符拆分推测"), "prompt = {prompt}");
+    }
+
+    #[test]
+    fn prompt_mentions_selected_explain_language() {
+        let prompt = build_user_prompt("borrow", AnswerStyle::Detailed, "en-US");
+        assert!(prompt.contains("English"), "prompt = {prompt}");
+        assert!(prompt.contains("en-US"), "prompt = {prompt}");
+    }
+
+    #[test]
+    fn compact_style_caps_max_tokens_and_detailed_uses_setting() {
+        let settings = Settings {
+            max_tokens: 1200,
+            ..Settings::default()
+        };
+        assert_eq!(
+            effective_max_tokens(&settings, ExplainMode::Term, AnswerStyle::Compact),
+            600
+        );
+        assert_eq!(
+            effective_max_tokens(&settings, ExplainMode::Term, AnswerStyle::Detailed),
+            1200
+        );
+        assert_eq!(
+            effective_max_tokens(&settings, ExplainMode::Text, AnswerStyle::Compact),
+            1200
+        );
+
+        // 设置值本身小于 600 时不放大。
+        let small = Settings {
+            max_tokens: 300,
+            ..Settings::default()
+        };
+        assert_eq!(
+            effective_max_tokens(&small, ExplainMode::Term, AnswerStyle::Compact),
+            300
+        );
+    }
+
+    #[test]
+    fn parses_usage_with_deepseek_cache_fields() {
+        let value = json!({
+            "usage": {
+                "prompt_tokens": 420,
+                "completion_tokens": 210,
+                "total_tokens": 630,
+                "prompt_cache_hit_tokens": 320,
+                "prompt_cache_miss_tokens": 100
+            }
+        });
+        let usage = parse_usage(&value).unwrap();
+        assert_eq!(usage.prompt_tokens, 420);
+        assert_eq!(usage.completion_tokens, 210);
+        assert_eq!(usage.total_tokens, 630);
+        assert_eq!(usage.prompt_cache_hit_tokens, 320);
+        assert_eq!(usage.prompt_cache_miss_tokens, 100);
+
+        // 没有 usage 字段：返回 None，不影响成功结果。
+        assert!(parse_usage(&json!({"choices": []})).is_none());
+
+        // 只有 OpenAI 三件套：缓存字段为 0，total 缺省时由前两项相加。
+        let usage =
+            parse_usage(&json!({"usage": {"prompt_tokens": 10, "completion_tokens": 5}})).unwrap();
+        assert_eq!(usage.total_tokens, 15);
+        assert_eq!(usage.prompt_cache_hit_tokens, 0);
     }
 
     #[test]
@@ -327,8 +526,19 @@ mod tests {
     #[test]
     fn missing_key_is_reported_without_network_call() {
         let settings = Settings::default();
-        let err = explain(&settings, "borrow").unwrap_err().to_string();
+        let err = explain(&settings, "borrow", AnswerStyle::Compact)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("API Key"), "err = {err}");
+        let err = explain_text(&settings, "hello world")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("API Key"), "err = {err}");
+    }
+
+    #[test]
+    fn prompt_version_is_pinned() {
+        assert!(PROMPT_VERSION.starts_with('v'));
     }
 
     #[test]

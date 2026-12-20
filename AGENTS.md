@@ -11,28 +11,30 @@ Windows 桌面词典 + 编程术语解释器，Rust + eframe/egui。
 - SQLite 生词本 + CSV / Anki 导入导出；Windows TTS 朗读；全局热键 `Ctrl+Alt+D` 取词（模拟 Ctrl+C 读剪贴板）。
 - 目标：做成 GitHub 开源项目（MIT）。
 
-## 当前进度（A1/A2/A3/A4 均已通过）
+## 当前进度（v0.2.0 已完成，157 passed，可发布）
 
 | 文件 | 状态 |
 | --- | --- |
-| `Cargo.toml` | 依赖已定稿（eframe 0.38、reqwest、rusqlite、global-hotkey、arboard、rfd、csv、chrono、windows 0.101） |
-| `src/main.rs` | 入口：注册全局热键、启动 eframe；已改为调用 `lexicode` 库 |
-| `src/lib.rs` | 导出库模块，供集成测试使用 |
-| `src/app.rs` | egui 界面：查词 / 生词本 / 设置 三个页签，markdown 渲染，后台线程 + channel |
-| `src/llm.rs` | OpenAI 兼容 `/chat/completions` 客户端，`explain()` 与 `ping()` |
-| `src/wordbook.rs` | SQLite 生词本，upsert / list / delete / CSV / Anki 导入导出 |
-| `src/capture.rs` | 模拟 Ctrl+C + 读剪贴板（`windows` 0.101 `SendInput`） |
-| `src/settings.rs` | `%APPDATA%\LexiCode\settings.json`（含 `thinking` 开关，默认关） |
-| `src/term.rs` | 标识符拆分、规范化、TTS 朗读形式 |
-| `src/tts.rs` | PowerShell + System.Speech 朗读 |
+| `Cargo.toml` | 版本 `0.2.0`；依赖 eframe 0.38、reqwest、rusqlite、global-hotkey、arboard、rfd、csv、chrono、windows 0.101（含 UIA/媒体/注册表等 features） |
+| `build.rs` | MSVC 下用 `rc.exe` 把 `assets/lexicode.ico` + VERSIONINFO 嵌入 EXE；版本从 `CARGO_PKG_VERSION` 自动读取（当前 0.2.0） |
+| `src/main.rs` | 入口：单实例互斥量 → 注册热键 → eframe；窗口图标/置顶/固定大小/`--minimized` |
+| `src/lib.rs` | 导出库模块：app、autostart、capture、conflict、hotkey、i18n、llm、settings、single_instance、term、theme、tray、tts、uia、wordbook |
+| `src/app.rs` | egui 界面：查词 / 生词本 / 设置三页签；简洁/详解、回答语言、主题、中英界面、热键冲突提示卡、数据目录、统计/缓存；托盘与关闭到托盘 |
+| `src/llm.rs` | OpenAI 兼容 `/chat/completions`：`explain(term, style)` / `explain_text` / `ping`，usage 解析、thinking 兼容、`PROMPT_VERSION` |
+| `src/wordbook.rs` | SQLite 生词本 + `lookup_cache` + `lookups`；CSV / Anki / TXT 导入导出、缓存与统计、checkpoint |
+| `src/capture.rs` | UIA 优先取词（500ms 预算，`src/uia.rs`）+ 失败回退模拟 Ctrl+C + 剪贴板还原 |
+| `src/settings.rs` | `%APPDATA%\LexiCode\settings.json`（18 个字段：Key/模型/档位/语言/主题/热键/数据目录/托盘/自启/缓存等，旧 JSON 兼容） |
+| `src/term.rs` | 标识符拆分、规范化（泛型 `Vec<T>` 保留）、`looks_like_text`、TTS 朗读形式 |
+| `src/tts.rs` | SAPI WAV 缓存（`<数据目录>/audio/<hash>.wav`）+ `PlaySoundW` 异步播放/停止、失败回退 PowerShell |
+| `src/tray.rs` / `src/autostart.rs` / `src/single_instance.rs` | 托盘常驻、关闭到托盘、HKCU Run 开机自启、单实例激活旧窗口 |
+| `src/theme.rs` / `src/i18n.rs` / `src/conflict.rs` | 主题（auto/light/dark）、界面语言（zh-CN/en-US）、热键冲突白名单（ToolHelp32/TerminateProcess） |
 
 ## 下一步（按顺序）
 
-1. ~~真机冒烟测试（A3）~~ ✅ 已通过（查词、生词本、朗读、热键取词、设置读写、CSV/Anki 往返）。
-2. 与 dsh 的文档合并：dsh 产出 `README.md` / `LICENSE` / `CONTRIBUTING.md` / `.github/**` / `docs/ARCHITECTURE.md` / `docs/PROMPT.md` / `docs/uia-research.md` / `docs/issues-from-dsh.md` / `tests/**` 已落盘；Codex 已按问题清单修完第一轮，等 dsh 做 §13 的 `B-续1` 文档同步。
-3. 后续功能（见 `docs/分工详情单.md` §13 / §13.1 任务池）：~~剪贴板恢复（A-续1）~~、~~无选区提示（A-续2）~~、~~泛型尖括号（A-续4）~~、~~停止朗读按钮（A-续5）~~、~~环境变量 Key 不落盘（A-续6）~~、~~Anki 导出转义 term（A-续7）~~、~~窗口置顶 / 固定大小（C-续2）~~、~~热键可配置（C-续3）~~ 均已完成；~~A-续3（`git init` + 推送 GitHub）~~ ✅ 已推送到 `https://github.com/qui-kong-qi/LexiCode`（`main`）。v0.2：**C-续4 单实例部分已完成（lead 00:16，重复启动激活旧窗口 + 真机双启/隐藏/最小化/`--minimized` 全通过，见 §11）**；剩余注册失败提示卡 / 重试 / 换键待做；其后 C-续1（UI + theme）→ C-续5（档位/usage/max_tokens）→ D-续2（解释语言）→ C-续6（查询缓存）→ D-续1（数据目录）→ C-续7（音频 P1）→ D-续3（界面 i18n）→ C-续8（发布）；v0.1 老池里剩下 UI Automation 取词。**~~D-续4 TXT 导入导出~~、~~托盘常驻 + 关闭到托盘 + 低占用 + 开机自启（`--minimized`、`Settings.start_with_windows`）~~、~~桌面/应用图标重做（`assets/` + `build.rs` 嵌 EXE 图标）~~ 已由 lead 按用户 `m01263` / `m02641` 完成**（**92 passed = 52 单元 + 40 集成**，release exe 11,807,744 B，00:16:36 当前产物）；文档已由 readme-docs / arch-docs 同步并由 lead 复核（B-续4 完成，已随 `528d087` 推送）。
-4. 推送流程已跑通（`git push` 走系统 credential.helper，无需交互）；后续提交按分工由 Codex 小步提交并推送。
-
+1. ~~真机冒烟测试（A3）~~ ✅ 已通过（12:14 全量真机 E2E：整句翻译、简洁/详解+usage、缓存命中 0 token、解释语言 en-US、TTS WAV 缓存/停止、主题与界面语言即时切换、数据目录迁移与清缓存、热键冲突提示卡+白名单+重试、UIA/热键取词+剪贴板还原、单实例四项）。
+2. 文档：`README.md` / `CHANGELOG.md` / `CONTRIBUTING.md` / `docs/**` 已按 v0.2 与 12:14 E2E 同步并由 lead 复核（B-续4/B-续6 完成）。
+3. v0.2 功能已全部落地（C-续1/4/5/6/7/8、D-续1/2/3、D-续4、UIA 取词、托盘/自启、图标、单实例）；Release 流程：lead 提交 `main`、打 `v0.2.0` tag 并推送，CI/Release 结果以 GitHub Actions 页面为准。
+4. 后续 P2/打磨项见 `docs/roadmap-v0.2.md`（Edge TTS、UIA 多应用矩阵、`WM_TASKBARCREATED` 托盘重建、提示卡文案细节等）；推送继续走 `git push` 系统 credential.helper。
 ## 协作规则（重要）
 
 - **不要同时改同一个文件**：优先级上由主 agent（Codex）改 `src/*.rs` 与 `Cargo.toml`；其他 agent 先做 `README.md`、`LICENSE`、`.github/`、`docs/`。
@@ -86,3 +88,6 @@ cargo run
 - 2026-12-19：`docs/分工详情单.md` §11/§13.1 已登记 D-续4、图标、C-续9（托盘/自启）与文档同步；`README.md` / `CHANGELOG.md` / `CONTRIBUTING.md` / `docs/` / `docs/ARCHITECTURE.md` / `docs/PROMPT.md` / `docs/uia-research.md` / `docs/roadmap-v0.2.md` / `docs/issues-from-dsh.md` 已由 readme-docs / arch-docs 同步、lead 复核，并入本次提交推送。
 - 2026-12-20：**B-续4 文档同步完成并复核**：`README.md` / `CHANGELOG.md` / `CONTRIBUTING.md`（readme-docs）与 `docs/ARCHITECTURE.md` / `docs/PROMPT.md` / `docs/roadmap-v0.2.md`（arch-docs）按 23:57 源码与 00:01–00:03 实测同步；lead 修正真机/CI 状态、exe 当前产物时间（11,804,160 B，mtime 23:57:45）、`WM_TASKBARCREATED` 文案（未实现，见 `docs/ARCHITECTURE.md` 9.2）、`docs/uia-research.md` 快照说明与旧测试数/菜单名；全部改动已提交并推送。
 - 2026-12-20：**单实例修复（lead，按用户「能同时启动两个一模一样的软件」反馈）**：新增 `src/single_instance.rs`（命名互斥量 `Local\LexiCode.SingleInstance`；`acquire()`；`activate_existing()` 最多等 5s，优先给已有实例托盘窗口 Post `WM_APP+2` 走正常显示流程，兜底按标题 `LexiCode` 恢复并置前）；`src/tray.rs` 新增 `TRAY_WINDOW_CLASS` / `SHOW_REQUEST_MESSAGE` 并在 `tray_wnd_proc` 处理；`src/main.rs` 开头先取互斥量，已有实例则激活旧窗口后直接退出（不开窗/不占托盘/不注册热键），guard 活到 main 结束；`src/lib.rs` 导出 `single_instance`；`Cargo.toml` 的 windows features 加 `Win32_Security`。`cargo test` **92 passed = 52 单元 + 40 集成**（新增 `single_instance::tests::same_mutex_is_exclusive_until_first_guard_drops`，Windows-only）；`fmt` / `clippy --all-targets -- -D warnings` / `cargo build --release` 全绿，release exe 11,807,744 B（00:16:36）。真机（00:17–00:18）：首实例可见前台；重复启动第二进程 exit 0、进程数 1、首实例保持前台；关闭到托盘隐藏后重复启动 → 窗口恢复可见+前台 `LexiCode`；最小化后重复启动 → 恢复非最小化+前台；`--minimized` 托盘启动后重复启动 → 主窗显示+前台；全程进程数始终 1。文档（README/CHANGELOG/CONTRIBUTING/ARCHITECTURE/PROMPT/roadmap/issues）同步中。
+- 2026-12-20：**v0.2 全部功能落地（lead + 并行子 agent）**：修整句输入被当作标识符拆分/布局爆炸的 bug（`term::looks_like_text`、`llm::explain_text`、chip 自绘换行、`clean_captured` 保留整句，提交 `f300ffd` 已推送）；新增主题/界面语言（`src/theme.rs`、`src/i18n.rs`、设置页「外观」，保存即时切换）、简洁/详解档位 + usage 行 + `max_tokens` 默认 800 + `lookups` 统计、`lookup_cache` 查询缓存（命中 0 token、可清除）、解释语言 8 种（D-续2）、数据目录 `data_dir`/`LEXICODE_DATA_DIR` + 复制迁移（D-续1）、SAPI WAV 音频缓存（C-续7，`tts.rs` clone `PlaySoundW`）、热键冲突提示卡/重试/更换热键 + `conflict_processes` 白名单确认关闭（`src/conflict.rs`）、UIA 取词（`src/uia.rs` 10 单测 + `capture.rs` UIA-first 500ms 预算、回退 Ctrl+C，13 单测）、`Cargo.toml` 0.2.0 与 `.gitignore` 补 txt、`build.rs` VERSIONINFO 从 `CARGO_PKG_VERSION` 读取（0.2.0）。修复设置页无滚动/数据目录行撑宽导致的文案截断与英文设置页 Grid 长提示裁剪（`ScrollArea` + `horizontal_wrapped` + 缩短文案）。`cargo test` **157 passed = 117 单元 + 40 集成**（app 5、autostart 2、capture 13、conflict 2、hotkey 9、i18n 6、llm 13、settings 5、single_instance 1、term 8、theme 13、tts 13、uia 10、wordbook 17；集成 regression 6、settings 6、term 10、txt 6、wordbook 12）；`fmt --check` / `clippy --all-targets -- -D warnings` / `build --release --locked` 全绿，exe **12,114,944 B**（2026-12-20 12:13:20，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`，VERSIONINFO 0.2.0）。
+- 2026-12-20：**v0.2 真机 E2E 全部通过**（隔离 `%APPDATA%` + 真实 API）：简洁（输入 399 / 输出 141 tokens）/详解（406/245）usage 行、缓存命中 0 token 提示、en-US 英文解释、TTS 首次生成 70,354 B WAV、二次命中、停止朗读、主题深/浅与界面语言中/英切换并落盘、数据目录迁移（checkpoint+复制+清缓存+重启沿用）、热键冲突提示卡→白名单确认关闭→重试成功、UIA/热键取词+剪贴板恢复；`Cargo.toml` 0.2.0。**安全事件**：UIA 真机脚本误命中用户已打开的记事本窗口，将其选区中的 `oc_sk_` 样式 token 发送到 DeepSeek（截图仅在 `target/`，未入库），已提醒用户轮换该 token；`docs/分工详情单.md` §11/§13.1 与 AGENTS 本行已登记。
+- 2026-12-20：**B-续6 文档同步完成并复核**：readme-docs（README/CHANGELOG/CONTRIBUTING）与 arch-docs（ARCHITECTURE/PROMPT/roadmap/issues/uia-research）按 12:13 exe（12,114,944 B、12:13:20、SHA-256 `F9F68C9F…`）、157 passed、build.rs 自动版本、12:14 E2E 全通过更新；lead 修正 3 份文档中截断的 SHA-256（补 `CE`）、复核链接与旧数字 0 残留；随后提交 `main`、打 `v0.2.0` tag 并推送。

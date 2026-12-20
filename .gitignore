@@ -3,6 +3,8 @@
 *.rs.bk
 .DS_Store
 /lexicode-wordbook.csv
+/lexicode-anki.txt
+/lexicode-wordbook.txt
 
 # LexiCode runtime data / local secrets
 /.lexicode/
