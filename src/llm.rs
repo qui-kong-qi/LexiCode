@@ -38,6 +38,30 @@ const SYSTEM_PROMPT: &str = r#"你是一名资深程序员兼英语词典编辑�
 - 输入是中文时，给出对应的英文表达和用法。
 - 不确定的冷门缩写要明确说「不确定」，不要编造。"#;
 
+const SYSTEM_PROMPT_TEXT: &str = r#"你是一名专业的翻译兼技术编辑。用户会给你一段中文或英文文本（通常来自技术文档、代码注释、界面文案或聊天记录）。
+
+请用简体中文输出，并严格按下面的 Markdown 结构，不要输出任何开场白或结束语：
+
+### 翻译
+<若输入是英文或其它外语：给出通顺、准确、保留技术术语原文的简体中文翻译；若输入本身就是中文：给出对应的英文翻译>
+
+### 要点
+- <2 到 4 条：这段话在说什么，以及关键术语/缩写的含义>
+
+### 术语
+- <对文本中出现的编程/技术术语逐个简要解释；没有就写「无」>
+
+要求：
+- 翻译要自然，不要逐词硬译；代码、命令、专有名词和产品名保留原文。
+- 全文控制在 300 到 600 字，信息密度高，不写空话。
+- 不确定的地方明确说明，不要编造。"#;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExplainMode {
+    Term,
+    Text,
+}
+
 /// Ask the configured model to explain `raw_term`; returns Markdown text.
 pub fn explain(settings: &Settings, raw_term: &str) -> Result<String> {
     let term = normalize_term(raw_term);
@@ -47,11 +71,35 @@ pub fn explain(settings: &Settings, raw_term: &str) -> Result<String> {
     if term.chars().count() > 200 {
         bail!("词条太长（上限 200 字符），请只选一个单词或标识符");
     }
+    explain_request(settings, &term, ExplainMode::Term)
+}
+
+/// Translate a sentence or paragraph and explain the technical terms it contains.
+pub fn explain_text(settings: &Settings, raw_text: &str) -> Result<String> {
+    let text = raw_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        bail!("没有可翻译的文本");
+    }
+    if text.chars().count() > 4000 {
+        bail!("文本太长（上限 4000 字符），请缩短后重试");
+    }
+    explain_request(settings, &text, ExplainMode::Text)
+}
+
+fn explain_request(settings: &Settings, content: &str, mode: ExplainMode) -> Result<String> {
     validate(settings)?;
 
+    let system = match mode {
+        ExplainMode::Term => SYSTEM_PROMPT,
+        ExplainMode::Text => SYSTEM_PROMPT_TEXT,
+    };
+    let user = match mode {
+        ExplainMode::Term => build_user_prompt(content),
+        ExplainMode::Text => build_text_prompt(content),
+    };
     let messages = json!([
-        { "role": "system", "content": SYSTEM_PROMPT },
-        { "role": "user", "content": build_user_prompt(&term) },
+        { "role": "system", "content": system },
+        { "role": "user", "content": user },
     ]);
     let value = request(settings, messages, settings.max_tokens)?;
 
@@ -195,6 +243,10 @@ fn build_user_prompt(term: &str) -> String {
     }
 }
 
+fn build_text_prompt(text: &str) -> String {
+    format!("待翻译文本：\n{text}")
+}
+
 fn extract_error_message(body: &str) -> Option<String> {
     let value: Value = serde_json::from_str(body).ok()?;
     let message = value["error"]["message"]
@@ -277,5 +329,18 @@ mod tests {
         let settings = Settings::default();
         let err = explain(&settings, "borrow").unwrap_err().to_string();
         assert!(err.contains("API Key"), "err = {err}");
+    }
+
+    #[test]
+    fn text_prompt_keeps_the_whole_sentence() {
+        let prompt = build_text_prompt("We develop and open-source frontier LLMs.");
+        assert!(prompt.contains("We develop and open-source frontier LLMs."));
+    }
+
+    #[test]
+    fn empty_text_is_rejected_without_network_call() {
+        let settings = Settings::default();
+        let err = explain_text(&settings, "   ").unwrap_err().to_string();
+        assert!(err.contains("没有可翻译的文本"), "err = {err}");
     }
 }

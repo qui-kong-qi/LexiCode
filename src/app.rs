@@ -5,7 +5,7 @@ use crate::capture::{self, CaptureSource};
 use crate::hotkey::{self, HotkeySpec};
 use crate::llm;
 use crate::settings::{self, Settings};
-use crate::term::{normalize_term, split_identifier, spoken_form};
+use crate::term::{looks_like_text, normalize_term, split_identifier, spoken_form};
 use crate::tray;
 use crate::tts::Speaker;
 use crate::wordbook::{WordEntry, Wordbook};
@@ -17,6 +17,7 @@ use std::time::Duration;
 /// 默认全局热键的显示文本（`Settings.hotkey` 的默认值，见 `hotkey::DEFAULT_HOTKEY`）。
 pub const HOTKEY_LABEL: &str = hotkey::DEFAULT_HOTKEY;
 const MAX_TERM_CHARS: usize = 200;
+const MAX_TEXT_CHARS: usize = 2000;
 
 /// Messages coming back from background threads.
 enum WorkerMsg {
@@ -417,12 +418,26 @@ impl LexiCodeApp {
     }
 
     fn start_lookup(&mut self, ctx: &egui::Context, raw: String, force: bool) {
-        let term = normalize_term(&raw);
+        let text_mode = looks_like_text(&raw);
+        let term = if text_mode {
+            let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            if collapsed.chars().count() > MAX_TEXT_CHARS {
+                self.status = Status::error("文本太长（上限 2000 字符），请缩短后重试");
+                return;
+            }
+            collapsed
+        } else {
+            normalize_term(&raw)
+        };
         if term.is_empty() {
-            self.status = Status::error("请输入要查询的单词或标识符");
+            self.status = Status::error(if text_mode {
+                "请输入要翻译的文本"
+            } else {
+                "请输入要查询的单词或标识符"
+            });
             return;
         }
-        if term.chars().count() > MAX_TERM_CHARS {
+        if !text_mode && term.chars().count() > MAX_TERM_CHARS {
             self.status = Status::error("词条太长，请只选中一个单词或标识符");
             return;
         }
@@ -430,7 +445,7 @@ impl LexiCodeApp {
         self.input = term.clone();
         self.tab = Tab::Lookup;
 
-        if !force {
+        if !force && !text_mode {
             if let Ok(Some(entry)) = self.wordbook.find(&term) {
                 if !entry.explanation.trim().is_empty() {
                     self.result = entry.explanation;
@@ -453,13 +468,18 @@ impl LexiCodeApp {
         self.result.clear();
         self.result_term = term.clone();
         self.in_book = false;
-        self.status = Status::info(format!("正在请求模型解释「{term}」…"));
+        let verb = if text_mode { "翻译" } else { "解释" };
+        self.status = Status::info(format!("正在请求模型{verb}「{term}」…"));
 
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let settings = self.settings.clone();
         std::thread::spawn(move || {
-            let outcome = llm::explain(&settings, &term).map_err(|e| e.to_string());
+            let outcome = if text_mode {
+                llm::explain_text(&settings, &term).map_err(|e| e.to_string())
+            } else {
+                llm::explain(&settings, &term).map_err(|e| e.to_string())
+            };
             let _ = tx.send(WorkerMsg::Explained { term, outcome });
             ctx.request_repaint();
         });
@@ -468,6 +488,10 @@ impl LexiCodeApp {
     fn save_current(&mut self) {
         let term = self.result_term.trim().to_string();
         if term.is_empty() || self.result.is_empty() {
+            return;
+        }
+        if looks_like_text(&term) {
+            self.status = Status::error("整句或长文本不写入生词本；请只选中单个单词或标识符");
             return;
         }
         match self.wordbook.upsert(&term, &self.result) {
@@ -497,10 +521,10 @@ impl LexiCodeApp {
                                 // 没有选区时会沿用旧剪贴板，查出来的词很可能不是用户刚选的东西，
                                 // 必须说清楚，否则看着像灵异事件。
                                 if captured.source == CaptureSource::Clipboard
-                                    && self.status.text.starts_with("正在请求模型解释")
+                                    && self.status.text.starts_with("正在请求模型")
                                 {
                                     self.status = Status::info(format!(
-                                        "没有取到选区，已沿用剪贴板内容「{lookup_term}」（正在请求模型解释…）"
+                                        "没有取到选区，已沿用剪贴板内容「{lookup_term}」（正在请求模型处理…）"
                                     ));
                                 }
                             }
@@ -512,7 +536,12 @@ impl LexiCodeApp {
                     self.pending = false;
                     // 输入框已经换词条了（例如生词本缓存命中后用户又改了词）：丢弃过期结果，
                     // 否则旧结果会覆盖当前词条的解释。
-                    if term != normalize_term(&self.input) {
+                    let expected = if looks_like_text(&self.input) {
+                        self.input.trim().to_string()
+                    } else {
+                        normalize_term(&self.input)
+                    };
+                    if term != expected {
                         continue;
                     }
                     match outcome {
@@ -520,7 +549,8 @@ impl LexiCodeApp {
                             self.result = text;
                             self.result_term = term.clone();
                             self.in_book = false;
-                            if self.settings.auto_save {
+                            let text_mode = looks_like_text(&term);
+                            if self.settings.auto_save && !text_mode {
                                 if let Err(e) = self.wordbook.upsert(&term, &self.result) {
                                     self.status = Status::error(format!("自动加入生词本失败：{e}"));
                                     continue;
@@ -529,6 +559,8 @@ impl LexiCodeApp {
                                 self.reload_entries();
                                 self.status =
                                     Status::info(format!("已解释并自动加入生词本「{term}」"));
+                            } else if text_mode {
+                                self.status = Status::info("已翻译");
                             } else {
                                 self.status = Status::info(format!("已解释「{term}」"));
                             }
@@ -627,12 +659,13 @@ impl LexiCodeApp {
     fn lookup_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.add_space(4.0);
 
+        let typing_text = looks_like_text(&self.input);
         let mut submit = false;
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 96.0).max(140.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.input)
-                    .hint_text("输入单词或代码标识符，例如 getUserById")
+                    .hint_text("输入单词、代码标识符，或粘贴一段要翻译的文本")
                     .desired_width(width),
             );
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -640,6 +673,8 @@ impl LexiCodeApp {
             }
             let label = if self.pending {
                 "查询中…"
+            } else if typing_text {
+                "翻译"
             } else {
                 "解释"
             };
@@ -655,18 +690,23 @@ impl LexiCodeApp {
             self.start_lookup(ctx, input, false);
         }
 
-        let words = split_identifier(&self.input);
-        if words.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                ui.label(egui::RichText::new("拆分").size(12.0).weak());
-                for word in &words {
-                    chip(ui, word);
-                }
-            });
+        // 只有单个单词/标识符才显示拆分；整句/多词文本按翻译处理，避免几十个词
+        // 铺满整屏（也避免把英文句子当成词条解释）。
+        if !looks_like_text(&self.input) {
+            let words = split_identifier(&self.input);
+            if words.len() > 1 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    ui.label(egui::RichText::new("拆分").size(12.0).weak());
+                    for word in &words {
+                        chip(ui, word);
+                    }
+                });
+            }
         }
 
         let has_result = !self.result.is_empty();
+        let is_text = looks_like_text(&self.input) || looks_like_text(&self.result_term);
         let mut action = LookupAction::None;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -682,7 +722,10 @@ impl LexiCodeApp {
                 action = LookupAction::StopSpeak;
             }
             if ui
-                .add_enabled(has_result && !self.in_book, egui::Button::new("加入生词本"))
+                .add_enabled(
+                    has_result && !self.in_book && !is_text,
+                    egui::Button::new("加入生词本"),
+                )
                 .clicked()
             {
                 action = LookupAction::Save;
@@ -693,7 +736,11 @@ impl LexiCodeApp {
             if ui
                 .add_enabled(
                     !self.pending && !self.result_term.is_empty(),
-                    egui::Button::new("重新解释"),
+                    egui::Button::new(if is_text {
+                        "重新翻译"
+                    } else {
+                        "重新解释"
+                    }),
                 )
                 .clicked()
             {
@@ -713,7 +760,11 @@ impl LexiCodeApp {
         match action {
             LookupAction::None => {}
             LookupAction::Speak => {
-                let text = spoken_form(&self.result_term);
+                let text = if is_text {
+                    self.result_term.clone()
+                } else {
+                    spoken_form(&self.result_term)
+                };
                 match self.speaker.speak(&text) {
                     Ok(()) => self.status = Status::info(format!("正在朗读「{text}」")),
                     Err(e) => self.status = Status::error(e),
@@ -734,7 +785,11 @@ impl LexiCodeApp {
             }
             LookupAction::Copy => {
                 ctx.copy_text(self.result.clone());
-                self.status = Status::info("解释已复制到剪贴板");
+                self.status = Status::info(if is_text {
+                    "结果已复制到剪贴板"
+                } else {
+                    "解释已复制到剪贴板"
+                });
             }
             LookupAction::PasteClipboard => match capture::read_clipboard_text() {
                 Ok(text) => {
@@ -756,7 +811,14 @@ impl LexiCodeApp {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(egui::RichText::new("模型思考中…").weak());
+                ui.label(
+                    egui::RichText::new(if is_text {
+                        "模型翻译中…"
+                    } else {
+                        "模型思考中…"
+                    })
+                    .weak(),
+                );
             });
         }
 
@@ -771,11 +833,11 @@ impl LexiCodeApp {
                     ui.label(egui::RichText::new("怎么用").strong());
                     ui.add_space(2.0);
                     ui.label(format!(
-                        "1. 在任意应用里选中单词或代码标识符，按 {} 直接取词；",
+                        "1. 在任意应用里选中单词、代码标识符或一句话，按 {} 直接取词/翻译；",
                         self.hotkey_label
                     ));
                     ui.label("2. 或在上面的输入框输入后回车；");
-                    ui.label("3. 解释会显示在这里，可朗读、复制或加入生词本。");
+                    ui.label("3. 单个词条可朗读、复制或加入生词本；整句会给出翻译与术语说明。");
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new(
@@ -1392,13 +1454,25 @@ fn sync_window_frame_native(resizable: bool) {
     }
 }
 
-/// Normalize text captured from another application: keep the first non-empty line only.
+/// Normalize text captured from another application.
+///
+/// - 单个单词/标识符：只保留第一行，并做标识符规范化（`getUserById()` → `getUserById`）。
+/// - 整句/多词文本：折叠所有空白后整段保留（上限 `MAX_TEXT_CHARS`），交给翻译模式。
 fn clean_captured(raw: &str) -> String {
-    let first_line = raw
+    let trimmed = raw.trim();
+    let first_line = trimmed
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or("");
+    if looks_like_text(first_line) {
+        let collapsed = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        return if collapsed.chars().count() > MAX_TEXT_CHARS {
+            collapsed.chars().take(MAX_TEXT_CHARS).collect()
+        } else {
+            collapsed
+        };
+    }
     let term = normalize_term(first_line);
     if term.chars().count() > MAX_TERM_CHARS {
         term.chars().take(MAX_TERM_CHARS).collect()
@@ -1429,14 +1503,28 @@ fn preview(text: &str) -> String {
     short
 }
 
+/// 自绘的拆分 chip：用 `allocate_exact_size` 申请空间，才能被 `horizontal_wrapped`
+/// 正确换行（`egui::Frame::show` 内部走 `allocate_rect`，不参与 wrap，长词条会把
+/// 整行撑出窗口）。
 fn chip(ui: &mut egui::Ui, text: &str) {
-    egui::Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(6, 2))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).monospace().size(12.0));
-        });
+    let shown: String = if text.chars().count() > 36 {
+        let mut short: String = text.chars().take(35).collect();
+        short.push('…');
+        short
+    } else {
+        text.to_string()
+    };
+    let text_color = ui.visuals().text_color();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(shown, egui::FontId::monospace(12.0), text_color);
+    let desired = galley.size() + egui::vec2(12.0, 4.0);
+    let (rect, _response) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let fill = ui.visuals().extreme_bg_color;
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), fill);
+    ui.painter()
+        .galley(rect.min + egui::vec2(6.0, 2.0), galley, text_color);
 }
 
 struct InlineSeg {
@@ -1557,6 +1645,16 @@ mod tests {
     fn captured_text_is_truncated() {
         let long = "a".repeat(500);
         assert_eq!(clean_captured(&long).chars().count(), MAX_TERM_CHARS);
+    }
+
+    #[test]
+    fn captured_sentence_is_kept_as_a_whole_text() {
+        assert_eq!(
+            clean_captured("We develop and open-source\nfrontier LLMs.  "),
+            "We develop and open-source frontier LLMs."
+        );
+        let long = "word ".repeat(1000);
+        assert_eq!(clean_captured(&long).chars().count(), MAX_TEXT_CHARS);
     }
 
     #[test]

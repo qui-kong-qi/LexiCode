@@ -147,6 +147,24 @@ pub fn has_cjk(text: &str) -> bool {
     })
 }
 
+/// 输入更像一段自然语言文本（句子/多词），而不是单个单词或代码标识符。
+///
+/// 含空白（多词）或中文句读标点即按文本处理；`getUserById`、`Vec<T>` 这类单个
+/// 单词/标识符返回 `false`。
+pub fn looks_like_text(input: &str) -> bool {
+    let text = input.trim();
+    if text.is_empty() {
+        return false;
+    }
+    if text
+        .chars()
+        .any(|c| matches!(c, '。' | '！' | '？' | '；' | '，' | '、'))
+    {
+        return true;
+    }
+    text.split_whitespace().count() >= 2
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +226,22 @@ mod tests {
     fn builds_spoken_form() {
         assert_eq!(spoken_form("getUserById"), "get User By Id");
         assert_eq!(spoken_form("hello"), "hello");
+    }
+
+    #[test]
+    fn detects_sentences_as_text() {
+        assert!(looks_like_text("We develop and open-source frontier LLMs"));
+        assert!(looks_like_text("今天天气不错。"));
+        assert!(looks_like_text("你好，世界"));
+        assert!(looks_like_text("useState hook"));
+    }
+
+    #[test]
+    fn keeps_single_identifiers_as_terms() {
+        assert!(!looks_like_text("getUserById"));
+        assert!(!looks_like_text("Vec<T>"));
+        assert!(!looks_like_text("snake_case_name"));
+        assert!(!looks_like_text("  borrow  "));
+        assert!(!looks_like_text(""));
     }
 }
