@@ -11,30 +11,31 @@ Windows 桌面词典 + 编程术语解释器，Rust + eframe/egui。
 - SQLite 生词本 + CSV / Anki 导入导出；Windows TTS 朗读；全局热键 `Ctrl+Alt+D` 取词（模拟 Ctrl+C 读剪贴板）。
 - 目标：做成 GitHub 开源项目（MIT）。
 
-## 当前进度（v0.2.0 已完成，157 passed，可发布）
+## 当前进度（v0.3.0 已开发并本地验证，172 passed，待提交/打 tag/发布）
 
 | 文件 | 状态 |
 | --- | --- |
-| `Cargo.toml` | 版本 `0.2.0`；依赖 eframe 0.38、reqwest、rusqlite、global-hotkey、arboard、rfd、csv、chrono、windows 0.101（含 UIA/媒体/注册表等 features） |
-| `build.rs` | MSVC 下用 `rc.exe` 把 `assets/lexicode.ico` + VERSIONINFO 嵌入 EXE；版本从 `CARGO_PKG_VERSION` 自动读取（当前 0.2.0） |
+| `Cargo.toml` | 版本 `0.3.0`；依赖 eframe 0.38、reqwest、rusqlite、global-hotkey、arboard、rfd、csv、chrono、windows 0.101（含 UIA/媒体/注册表等 features） |
+| `build.rs` | MSVC 下用 `rc.exe` 把 `assets/lexicode.ico` + VERSIONINFO 嵌入 EXE；版本从 `CARGO_PKG_VERSION` 自动读取（当前 0.3.0） |
 | `src/main.rs` | 入口：单实例互斥量 → 注册热键 → eframe；窗口图标/置顶/固定大小/`--minimized` |
 | `src/lib.rs` | 导出库模块：app、autostart、capture、conflict、hotkey、i18n、llm、settings、single_instance、term、theme、tray、tts、uia、wordbook |
-| `src/app.rs` | egui 界面：查词 / 生词本 / 设置三页签；简洁/详解、回答语言、主题、中英界面、热键冲突提示卡、数据目录、统计/缓存；托盘与关闭到托盘 |
-| `src/llm.rs` | OpenAI 兼容 `/chat/completions`：`explain(term, style)` / `explain_text` / `ping`，usage 解析、thinking 兼容、`PROMPT_VERSION` |
+| `src/app.rs` | egui 界面：查词 / 生词本 / 设置三页签；流式逐字输出（`Delta`/`lookup_seq`、中断保留部分内容）、简洁/详解、回答语言、主题、中英界面、朗读引擎下拉、热键冲突提示卡、数据目录、统计/缓存；托盘与关闭到托盘 |
+| `src/llm.rs` | OpenAI 兼容 `/chat/completions`：`explain(term, style)` / `explain_text` / `explain_stream` / `explain_text_stream` / `ping`；SSE（`stream_options.include_usage`、`[DONE]`/usage-only/error 块）、usage 解析、thinking 兼容、`PROMPT_VERSION` |
 | `src/wordbook.rs` | SQLite 生词本 + `lookup_cache` + `lookups`；CSV / Anki / TXT 导入导出、缓存与统计、checkpoint |
 | `src/capture.rs` | UIA 优先取词（500ms 预算，`src/uia.rs`）+ 失败回退模拟 Ctrl+C + 剪贴板还原 |
-| `src/settings.rs` | `%APPDATA%\LexiCode\settings.json`（18 个字段：Key/模型/档位/语言/主题/热键/数据目录/托盘/自启/缓存等，旧 JSON 兼容） |
+| `src/settings.rs` | `%APPDATA%\LexiCode\settings.json`（19 个字段：Key/模型/档位/语言/主题/热键/数据目录/托盘/自启/缓存/`tts_engine` 等，旧 JSON 兼容） |
 | `src/term.rs` | 标识符拆分、规范化（泛型 `Vec<T>` 保留）、`looks_like_text`、TTS 朗读形式 |
-| `src/tts.rs` | SAPI WAV 缓存（`<数据目录>/audio/<hash>.wav`）+ `PlaySoundW` 异步播放/停止、失败回退 PowerShell |
+| `src/tts.rs` | 在线 TTS（百度/有道 MP3 + MCI，`TtsEngine{Auto,Baidu,Youdao,Sapi}`、`UsedVoice`、`speak_with_options`，失败回退 SAPI）+ SAPI WAV 缓存（`PlaySoundW`）、MP3 缓存 `<数据目录>/audio/*.mp3`、停播/清缓存 |
 | `src/tray.rs` / `src/autostart.rs` / `src/single_instance.rs` | 托盘常驻、关闭到托盘、HKCU Run 开机自启、单实例激活旧窗口 |
 | `src/theme.rs` / `src/i18n.rs` / `src/conflict.rs` | 主题（auto/light/dark）、界面语言（zh-CN/en-US）、热键冲突白名单（ToolHelp32/TerminateProcess） |
+| `installer/lexicode.nsi` / `.github/workflows/release.yml` | NSIS 安装包（当前用户安装、快捷方式、HKCU 卸载项、卸载保留数据）；Release 产出便携 zip + `setup.exe` + 各 `.sha256` + `SHA256SUMS.txt`，支持可选 PFX 签名（见 `docs/SIGNING.md`） |
 
 ## 下一步（按顺序）
 
 1. ~~真机冒烟测试（A3）~~ ✅ 已通过（12:14 全量真机 E2E：整句翻译、简洁/详解+usage、缓存命中 0 token、解释语言 en-US、TTS WAV 缓存/停止、主题与界面语言即时切换、数据目录迁移与清缓存、热键冲突提示卡+白名单+重试、UIA/热键取词+剪贴板还原、单实例四项）。
 2. 文档：`README.md` / `CHANGELOG.md` / `CONTRIBUTING.md` / `docs/**` 已按 v0.2 与 12:14 E2E 同步并由 lead 复核（B-续4/B-续6 完成）。
-3. v0.2 功能已全部落地（C-续1/4/5/6/7/8、D-续1/2/3、D-续4、UIA 取词、托盘/自启、图标、单实例）；**v0.2.0 已发布**：`main` = `7e8f80f`，tag `v0.2.0`，CI run 50580646101 成功、Release run 50580631828 成功，Release 资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B + `.sha256` 97 B。
-4. 后续 P2/打磨项见 `docs/roadmap-v0.2.md`（Edge TTS、UIA 多应用矩阵、`WM_TASKBARCREATED` 托盘重建、提示卡文案细节等）；推送继续走 `git push` 系统 credential.helper。
+3. v0.2 已发布（`v0.2.0`）；**v0.3 三项能力已完成并本地验证**：① SSE 流式输出；② 在线 TTS 音色（百度/有道 MP3 + MCI + SAPI 回退，`tts_engine` 设置）；③ NSIS 安装包 + 可选代码签名（`installer/lexicode.nsi`、`release.yml`、`docs/SIGNING.md`）。`cargo test` **172 passed = 132 单元 + 40 集成**；release exe **12,187,648 B**（2026-12-20 13:47:52，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`）；安装包本地构建 4,086,729 B 且静默装/启动/卸载通过。**待办**：文档同步（readme-docs/arch-docs 进行中）→ lead 复核 → 提交推送 → 打 `v0.3.0` tag → 验证 CI/Release（zip + setup.exe + SHA256SUMS）→ 回写发布结果并汇报用户。
+4. 后续 P2/打磨项见 `docs/roadmap-v0.2.md`：代码签名证书（需用户提供 OV/EV 证书与 Secrets，当前发布未签名）、Edge TTS 备选、UIA 多应用矩阵、`WM_TASKBARCREATED` 托盘重建、在线音色接口稳定性等；推送继续走 `git push` 系统 credential.helper。
 ## 协作规则（重要）
 
 - **不要同时改同一个文件**：优先级上由主 agent（Codex）改 `src/*.rs` 与 `Cargo.toml`；其他 agent 先做 `README.md`、`LICENSE`、`.github/`、`docs/`。
@@ -94,3 +95,7 @@ cargo run
 - 2026-12-20：**v0.2.0 发布完成**：`7e8f80f` 推到 `main`，`v0.2.0` tag 推送；GitHub Actions **CI（50580646101）与 Release（50580631828）均成功**；GitHub Release `v0.2.0` 已发布（`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B、`.sha256` 97 B）；README/CHANGELOG/CONTRIBUTING/docs/分工单/AGENTS 已记录实跑结果；发布推流期间遇到 GitHub 连接超时，重试后推送成功。
 - 2026-12-20：**截图入库**：从 `target/` 选 9 张脱敏截图拷入 `docs/images/`（`main-dark`、`compact`、`detailed`、`cache-hit`、`light-en-result`、`settings-top/mid/bottom`、`hotkey-conflict`）；`README.md`「截图」章节改为图片表格并引用稳定路径；`docs/roadmap-v0.2.md` 对应待办标记完成；含用户 `oc_sk_` token 的 `e2e-uia-result.png` 未入库。
 - 2026-12-20：**GitHub 曝光优化**：新增英文 README（`README.en.md`）、README 顶部加徽章 / 宣传图 `docs/images/social-preview.png` / 演示 GIF `docs/images/demo.gif` / 下载引导 / 「适合谁」「常见问题（FAQ）」「支持这个项目」章节；新增 `assets/make_preview.py` 生成宣传图与 GIF；GitHub 仓库描述与 Topics 更新（见 GitHub 页面）。`git push origin main` 推送。
+- 2026-12-20：**v0.3 流式输出（lead + 子 agent）**：`src/llm.rs` 保留 `explain`/`explain_text`，新增 `explain_stream`/`explain_text_stream`、`build_stream_payload`、SSE 解析（`data:`/`[DONE]`/usage-only/error 块、400/422 去 `thinking`/`stream_options` 重试）；`src/app.rs` `WorkerMsg::Delta{seq,term,text}` + `lookup_seq` 丢弃过期流、逐段渲染、pending 时禁用保存/重解释、中断保留已生成部分并提示；llm 单测 13→17。
+- 2026-12-20：**v0.3 在线 TTS 音色（online-tts 子 agent；Edge 端点 TLS 被重置 → 改用百度/有道 HTTP MP3）**：`src/tts.rs` 新增 `TtsEngine{Auto,Baidu,Youdao,Sapi}`、`UsedVoice`、`Speaker::speak_with_options`；Auto：短英文（≤60 可打印 ASCII）有道→百度，否则百度；`tts_cache=false` 或 `Sapi` 走 SAPI；在线失败回退 SAPI；MP3 缓存 `FNV-1a64` 域隔离 key + `.tmp` 原子写 + 坏缓存自愈；MCI 播放（`mciSendStringW`，`Win32_Media_Multimedia`）；`stop`/Drop/新朗读停播；`clear_audio_cache` 清 wav/mp3；tts 单测 13→24（真机：Auto+`getUserById`→有道 5,184 B MP3；百度+「异步编程」→百度 12,384 B MP3；停止正常）。`src/settings.rs` 新增 `tts_engine`（默认 auto，19 字段）；`src/app.rs` 设置页「朗读引擎」下拉 + 说明、状态栏显示所用音色（中文 `label()` / 英文 `voice_label_en`）、保存规范化；`tests/settings_integration.rs` 补断言。
+- 2026-12-20：**v0.3 安装包 + 代码签名支持（lead）**：新增 `installer/lexicode.nsi`（NSIS 3.13，Unicode + UTF-8 BOM；按用户装到 `%LOCALAPPDATA%\Programs\LexiCode`；开始菜单/桌面快捷方式；`HKCU\...\Uninstall\LexiCode`；卸载保留 `%APPDATA%\LexiCode`）；`release.yml` 增加 NSIS 安装、`-setup.exe`、各 `.sha256`、`SHA256SUMS.txt`、可选 PFX 签名（Secrets `WINDOWS_SIGN_CERT_PFX_BASE64`/`WINDOWS_SIGN_CERT_PASSWORD`，var `WINDOWS_SIGN_TIMESTAMP_URL`，signtool SHA-256 + RFC3161 时间戳 + verify，未配置时 warning 并发布未签名产物）；新增 `docs/SIGNING.md`；`.gitignore` 忽略本地发布产物；`Cargo.toml`/`Cargo.lock` → 0.3.0。本地实测：`makensis` 生成 `lexicode-v0.3.0-windows-x64-setup.exe` **4,086,729 B**（13:54:07）；静默安装（文件/快捷方式/HKCU 卸载项 DisplayVersion 0.3.0）→ 安装版 exe 启动（标题 LexiCode）→ 静默卸载后文件/快捷方式/注册表清理、`%APPDATA%\LexiCode` 保留；随后恢复桌面快捷方式指向 `target\release\lexicode.exe`、setup 移到 `target/`。未配置签名证书，签名路径仅 workflow 代码未真机验证。
+- 2026-12-20：**v0.3 验证（lead）**：`cargo fmt --all -- --check`=0、`cargo clippy --all-targets -- -D warnings`=0、`cargo test` **172 passed = 132 单元 + 40 集成**（单元：app 5、autostart 2、capture 13、conflict 2、hotkey 9、i18n 6、llm 17、settings 5、single_instance 1、term 8、theme 13、tts 24、uia 10、wordbook 17；集成：regression 6、settings 6、term 10、txt 6、wordbook 12）、`cargo build --release --locked` 成功；exe **12,187,648 B**（13:47:52，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`，VERSIONINFO 0.3.0）。真机 E2E：流式（~1.5s 半段 + spinner/正在生成、4.9s 完成、usage/缓存正常）、缓存命中、在线音色有道/百度 MP3、停止朗读、设置页引擎下拉切换并保存（`tts_engine=auto` 落盘）、中/英文设置页 TTS 区无裁剪。`docs/分工详情单.md` §11/§13.2 已登记；等 readme-docs/arch-docs 同步文档 → lead 复核 → 提交推送 → tag `v0.3.0` → 验证 Release。

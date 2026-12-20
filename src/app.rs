@@ -10,7 +10,7 @@ use crate::settings::{self, AnswerStyle, Settings};
 use crate::term::{looks_like_text, normalize_term, split_identifier, spoken_form};
 use crate::theme::{self, Theme};
 use crate::tray;
-use crate::tts::Speaker;
+use crate::tts::{Speaker, TtsEngine, UsedVoice};
 use crate::wordbook::{LookupStats, WordEntry, Wordbook};
 
 use eframe::egui;
@@ -31,7 +31,14 @@ enum WorkerMsg {
         term: String,
         style: AnswerStyle,
         text_mode: bool,
+        seq: u64,
         outcome: Result<Explanation, String>,
+    },
+    /// 流式输出的一段增量；`seq` 对应 `LexiCodeApp::lookup_seq`。
+    Delta {
+        seq: u64,
+        term: String,
+        text: String,
     },
     Pinged {
         outcome: Result<(), String>,
@@ -126,6 +133,8 @@ pub struct LexiCodeApp {
     result_usage: Option<llm::Usage>,
     result_cached: bool,
     result_is_text: bool,
+    /// 每次发起新查询自增；流式增量与结果只接受当前这一次查询的。
+    lookup_seq: u64,
 
     entries: Vec<WordEntry>,
     entries_loaded: bool,
@@ -278,6 +287,7 @@ impl LexiCodeApp {
             result_usage: None,
             result_cached: false,
             result_is_text: false,
+            lookup_seq: 0,
             entries: Vec::new(),
             entries_loaded: false,
             filter: String::new(),
@@ -493,6 +503,10 @@ impl LexiCodeApp {
             return;
         }
         self.draft.explain_language = language;
+        // TTS 引擎：下拉框只能选合法值，这里兜底规范化（手改配置/旧值一律回退 auto）。
+        self.draft.tts_engine = TtsEngine::parse(&self.draft.tts_engine)
+            .as_str()
+            .to_string();
         // 热键冲突白名单（逗号 / 分号 / 换行分隔；保存时规范化为小写 exe 名）。
         self.draft.conflict_processes = conflict::normalize_process_names(&self.conflict_text);
         self.conflict_text = self.draft.conflict_processes.join(", ");
@@ -998,6 +1012,7 @@ impl LexiCodeApp {
         if !force && !text_mode {
             if let Ok(Some(entry)) = self.wordbook.find(&term) {
                 if !entry.explanation.trim().is_empty() {
+                    self.lookup_seq = self.lookup_seq.wrapping_add(1);
                     self.result = entry.explanation;
                     self.result_term = entry.term;
                     self.in_book = true;
@@ -1040,6 +1055,7 @@ impl LexiCodeApp {
                 &language,
                 llm::PROMPT_VERSION,
             ) {
+                self.lookup_seq = self.lookup_seq.wrapping_add(1);
                 self.result = cached.markdown;
                 self.result_term = term.clone();
                 self.in_book = false;
@@ -1086,13 +1102,27 @@ impl LexiCodeApp {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let settings = self.settings.clone();
+        self.lookup_seq = self.lookup_seq.wrapping_add(1);
+        let seq = self.lookup_seq;
         std::thread::spawn(move || {
+            let tx_delta = tx.clone();
+            let ctx_delta = ctx.clone();
+            let delta_term = term.clone();
+            let on_delta = move |delta: &str| {
+                let _ = tx_delta.send(WorkerMsg::Delta {
+                    seq,
+                    term: delta_term.clone(),
+                    text: delta.to_string(),
+                });
+                ctx_delta.request_repaint();
+            };
             let outcome = if text_mode {
-                llm::explain_text(&settings, &term).map_err(|e| e.to_string())
+                llm::explain_text_stream(&settings, &term, on_delta).map_err(|e| e.to_string())
             } else {
-                llm::explain(&settings, &term, style).map_err(|e| e.to_string())
+                llm::explain_stream(&settings, &term, style, on_delta).map_err(|e| e.to_string())
             };
             let _ = tx.send(WorkerMsg::Explained {
+                seq,
                 term,
                 style,
                 text_mode,
@@ -1180,8 +1210,13 @@ impl LexiCodeApp {
                     term,
                     style,
                     text_mode,
+                    seq,
                     outcome,
                 } => {
+                    // 过期查询的结果（例如缓存命中后旧请求才返回）直接丢弃。
+                    if seq != self.lookup_seq {
+                        continue;
+                    }
                     self.pending = false;
                     // 输入框已经换词条了（例如生词本缓存命中后用户又改了词）：丢弃过期结果，
                     // 否则旧结果会覆盖当前词条的解释。
@@ -1261,12 +1296,41 @@ impl LexiCodeApp {
                             }
                         }
                         Err(e) => {
-                            self.result.clear();
                             self.result_usage = None;
                             self.result_cached = false;
-                            self.status = Status::error(e);
+                            // 流式输出到一半失败时保留已生成的内容，别让用户白等一场。
+                            if self.result.is_empty() {
+                                self.status = Status::error(e);
+                            } else {
+                                self.status = Status::error(tr(
+                                    lang,
+                                    format!("生成中断：{e}（已保留已生成的部分内容）"),
+                                    format!("Generation interrupted: {e} (partial output kept)"),
+                                ));
+                            }
                         }
                     }
+                }
+                WorkerMsg::Delta { seq, term, text } => {
+                    if seq != self.lookup_seq {
+                        continue;
+                    }
+                    let expected = if looks_like_text(&self.input) {
+                        self.input.trim().to_string()
+                    } else {
+                        normalize_term(&self.input)
+                    };
+                    if term != expected {
+                        continue;
+                    }
+                    if self.result.is_empty() {
+                        self.status = Status::info(tr(
+                            lang,
+                            format!("正在生成「{term}」…"),
+                            format!("Generating \"{term}\"…"),
+                        ));
+                    }
+                    self.result.push_str(&text);
                 }
                 WorkerMsg::Pinged { outcome } => {
                     self.testing = false;
@@ -1506,7 +1570,7 @@ impl LexiCodeApp {
             }
             if ui
                 .add_enabled(
-                    has_result && !self.in_book && !is_text,
+                    has_result && !self.pending && !self.in_book && !is_text,
                     egui::Button::new(lang.pick("加入生词本", "Add to wordbook")),
                 )
                 .clicked()
@@ -1558,15 +1622,16 @@ impl LexiCodeApp {
                 } else {
                     spoken_form(&self.result_term)
                 };
+                let engine = TtsEngine::parse(&self.settings.tts_engine);
                 match self
                     .speaker
-                    .speak_with_cache(&text, self.settings.tts_cache)
+                    .speak_with_options(&text, self.settings.tts_cache, engine)
                 {
-                    Ok(()) => {
+                    Ok(voice) => {
                         self.status = Status::info(tr(
                             lang,
-                            format!("正在朗读「{text}」"),
-                            format!("Speaking \"{text}\""),
+                            format!("正在朗读「{text}」（{}）", voice.label()),
+                            format!("Speaking \"{text}\" ({})", voice_label_en(voice)),
                         ))
                     }
                     Err(e) => self.status = Status::error(e),
@@ -1619,7 +1684,7 @@ impl LexiCodeApp {
         ui.add_space(4.0);
         ui.separator();
 
-        if self.pending {
+        if self.pending && self.result.is_empty() {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1646,6 +1711,16 @@ impl LexiCodeApp {
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 if !self.result.is_empty() {
+                    if self.pending {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new(lang.pick("正在生成…", "Streaming…"))
+                                    .size(12.0)
+                                    .weak(),
+                            );
+                        });
+                    }
                     if let Some(line) = format_usage_line(
                         self.result_style,
                         self.result_is_text,
@@ -1813,15 +1888,16 @@ impl LexiCodeApp {
             },
             WordbookAction::Speak(term) => {
                 let text = spoken_form(&term);
+                let engine = TtsEngine::parse(&self.settings.tts_engine);
                 match self
                     .speaker
-                    .speak_with_cache(&text, self.settings.tts_cache)
+                    .speak_with_options(&text, self.settings.tts_cache, engine)
                 {
-                    Ok(()) => {
+                    Ok(voice) => {
                         self.status = Status::info(tr(
                             lang,
-                            format!("正在朗读「{text}」"),
-                            format!("Speaking \"{text}\""),
+                            format!("正在朗读「{text}」（{}）", voice.label()),
+                            format!("Speaking \"{text}\" ({})", voice_label_en(voice)),
                         ))
                     }
                     Err(e) => self.status = Status::error(e),
@@ -2226,6 +2302,35 @@ impl LexiCodeApp {
                 "缓存朗读音频（首次生成后再次朗读更快、可离线播放）",
                 "Cache spoken audio (faster on repeat and plays offline)",
             ),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(lang.pick("朗读引擎", "Speech engine"));
+            let current = TtsEngine::parse(&self.draft.tts_engine);
+            egui::ComboBox::from_id_salt("lexicode_tts_engine")
+                .selected_text(tts_engine_label(current, lang))
+                .show_ui(ui, |ui| {
+                    for engine in [
+                        TtsEngine::Auto,
+                        TtsEngine::Baidu,
+                        TtsEngine::Youdao,
+                        TtsEngine::Sapi,
+                    ] {
+                        ui.selectable_value(
+                            &mut self.draft.tts_engine,
+                            engine.as_str().to_string(),
+                            tts_engine_label(engine, lang),
+                        );
+                    }
+                });
+        });
+        ui.label(
+            egui::RichText::new(lang.pick(
+                "自动：英文词优先百度/有道在线音色，失败或中文内容回退 SAPI；在线朗读需要联网，首次播放后会缓存到 <数据目录>/audio。",
+                "Auto: online voices (Baidu/Youdao) for English words, falling back to SAPI on failure or Chinese text; online playback needs network and is cached under <data dir>/audio after the first play.",
+            ))
+            .size(12.0)
+            .weak(),
         );
         ui.label(
             egui::RichText::new(lang.pick(
@@ -2644,6 +2749,25 @@ fn theme_choice_label(theme: Theme, lang: Lang) -> &'static str {
         Theme::Auto => lang.pick("跟随系统", "Follow system"),
         Theme::Light => lang.pick("浅色", "Light"),
         Theme::Dark => lang.pick("深色", "Dark"),
+    }
+}
+
+/// 设置页「朗读引擎」下拉选项的名字。
+fn tts_engine_label(engine: TtsEngine, lang: Lang) -> &'static str {
+    match engine {
+        TtsEngine::Auto => lang.pick("自动（在线优先）", "Auto (online first)"),
+        TtsEngine::Baidu => lang.pick("在线 · 百度女声", "Online · Baidu"),
+        TtsEngine::Youdao => lang.pick("在线 · 有道（英文词）", "Online · Youdao (English)"),
+        TtsEngine::Sapi => lang.pick("离线 · Windows SAPI", "Offline · Windows SAPI"),
+    }
+}
+
+/// 实际使用的音色在英文界面下的名字（`UsedVoice::label()` 只有中文）。
+fn voice_label_en(voice: UsedVoice) -> &'static str {
+    match voice {
+        UsedVoice::Baidu => "Online voice · Baidu",
+        UsedVoice::Youdao => "Online voice · Youdao",
+        UsedVoice::Sapi => "Offline voice · SAPI",
     }
 }
 

@@ -2,7 +2,50 @@
 
 本文件记录 LexiCode 的显著变更。
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`0.2.0` 是当前版本，v0.2 的改动已提交到 `main`（`7e8f80f`），已打 `v0.2.0` tag 并发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，2026-12-20）。`0.1.0` 只是开发阶段的内部版本号，从未打过 tag 或发布，不再单列。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`0.3.0` 是当前版本（`Cargo.toml` 为 `0.3.0`，未发布）：v0.3 的改动尚未提交/推送，`v0.3.0` tag 尚未创建，GitHub Release 待发布。已发布的最新版本为 `0.2.0`（`main` `7e8f80f`、tag `v0.2.0`，预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，2026-12-20，CI run 50580646101 / Release run 50580631828 成功）。`0.1.0` 只是开发阶段的内部版本号，从未打过 tag 或发布，不再单列。
+
+## [0.3.0] - 未发布
+
+> 对应状态（2026-12-20，构建、测试与真机记录；不是发布日期，待发布后由维护者补日期）：`Cargo.toml` 版本 `0.3.0`；`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**172 passed = 132 单元 + 40 集成**；release 产物 `target/release/lexicode.exe` 为 12,187,648 字节，2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`；exe VERSIONINFO 的 FileVersion / ProductVersion 为 `0.3.0`（`build.rs` 从 `CARGO_PKG_VERSION` 读取）。
+>
+> 仓库与发布：v0.3 的改动尚未提交/推送；`v0.3.0` tag 尚未创建，GitHub Release 待发布；**未在 GitHub runner 上实跑 v0.3.0 发布**；已发布的最新 Release 仍为 `v0.2.0`。本地已用 `makensis` 实测安装包：`lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（2026-12-20 13:54:07），静默安装/启动/卸载后文件、快捷方式、HKCU 卸载项（DisplayVersion 0.3.0）与 `%APPDATA%\LexiCode` 保留均符合预期；未配置签名证书，签名路径未真机验证（仅有 workflow 代码）。
+>
+> 真机验证（2026-12-20）：流式逐字输出（约 1.5s 时已显示半段内容 +「正在生成」spinner，4.9s 完成，usage 行与缓存照常）、重复查询缓存命中、`tts_engine=auto` 短英文 `getUserById` 使用「在线音色 · 有道」并写入 `*.mp3`（5,184 B）、`tts_engine=baidu` 中文「异步编程」使用「在线音色 · 百度」并写入 `*.mp3`（12,384 B）、停止朗读正常、设置页「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）、zh/dark 设置页无裁剪。
+
+### 新增
+
+- **流式输出（SSE）**：`src/llm.rs` 保留非流式 `explain()` / `explain_text()`，新增 `explain_stream(settings, term, style, on_delta)` 与 `explain_text_stream(settings, text, on_delta)`；请求带 `stream: true` 与 `stream_options: { "include_usage": true }`，解析 `data:` 行、`[DONE]`、末尾只带 usage 的 chunk 与流内 error 对象。`src/app.rs` 后台线程逐段发送 `WorkerMsg::Delta { seq, term, text }`，结果区边收边渲染；`lookup_seq` 保证换词后丢弃旧流；等待首段时结果区显示 spinner 与「模型思考中… / 模型翻译中…」，收到首段后状态栏显示「正在生成「term」…」、结果区显示「正在生成…」；流式期间「加入生词本」「重新解释 / 重新翻译」禁用；中途出错保留已生成部分并提示「生成中断：{e}（已保留已生成的部分内容）」；完成后照常写 `lookups` / `lookup_cache` 并显示 usage 行。`PROMPT_VERSION` 仍为 `v3-2026-12-20`。
+- **在线 TTS 音色（百度 / 有道）**：Edge TTS 端点在本机网络下 TLS 握手被重置（不可用），改用百度/有道公开 HTTP MP3 接口 + Windows MCI（`mciSendStringW`，feature `Win32_Media_Multimedia`）播放，全程不需要 API Key；失败自动回退 SAPI。`src/tts.rs` 新增 `TtsEngine { Auto, Baidu, Youdao, Sapi }`（`parse` 忽略大小写/空白，未知值回退 `Auto`；`as_str`、`label`）、`UsedVoice { Baidu, Youdao, Sapi }`（`label` 中文标签）与 `Speaker::speak_with_options(text, use_cache, engine) -> Result<UsedVoice, String>`；回退顺序：`Sapi` 或 `tts_cache = false` → SAPI；`Auto` 短英文（≤60 个可打印 ASCII 字符）有道→百度，否则百度；`Baidu`：百度；`Youdao`：有道→百度；全部在线失败 → SAPI；`stop()` / 退出 / 新朗读会停掉在线播放；下载中断不写缓存。在线 MP3 缓存写 `<数据目录>/audio/<hash>.mp3`（按在线音源分域 key），SAPI 仍为 `sapi-wav-v1` 域 WAV；`is_plausible_mp3` 校验（ID3/帧同步、>512 字节、非 JSON）；`.tmp` + rename 原子写；坏缓存自动删除并重试下一候选；`clear_audio_cache` 同时停播并清理 `.wav` / `.mp3`。
+- **安装包与可选代码签名**：新增 `installer/lexicode.nsi`（NSIS Unicode，按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`，无需管理员；开始菜单 + 桌面快捷方式；写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode` 卸载项；卸载删除程序/快捷方式/卸载项但保留 `%APPDATA%\LexiCode`）；`.github/workflows/release.yml` 的 `v*` tag 发布流程扩展为：构建 release → 校验 tag 与 `Cargo.toml` 版本 → 可选签名（Secrets `WINDOWS_SIGN_CERT_PFX_BASE64`、`WINDOWS_SIGN_CERT_PASSWORD`；Variable `WINDOWS_SIGN_TIMESTAMP_URL` 默认 `http://timestamp.digicert.com`，signtool SHA-256 + RFC 3161 时间戳，签 exe 并 verify）→ 安装 NSIS → 打包 `lexicode-v<ver>-windows-x64.zip` 并用 `makensis` 生成 `lexicode-v<ver>-windows-x64-setup.exe` → 可选签安装包 → 生成各 `.sha256` 与 `SHA256SUMS.txt` → 发布 GitHub Release；未配置签名 Secrets 时输出 warning 并发布未签名产物。新增 `docs/SIGNING.md`（证书准备、Secrets 配置、流水线行为、本地签名/验证、SmartScreen 说明、安全注意）。
+- **设置页「朗读引擎」下拉**：自动（在线优先）/ 在线 · 百度女声 / 在线 · 有道（英文词）/ 离线 · Windows SAPI；下方说明自动模式的在线优先与回退规则、`<数据目录>/audio` 缓存位置。`Settings.tts_engine`（默认 `"auto"`，`load()` 规范化，非法值回退 `auto`，旧 JSON 兼容），配置字段总数由 18 增至 19；保存时规范化；朗读成功状态栏显示所用音色（「在线音色 · 百度 / 在线音色 · 有道 / 离线音色 · SAPI」），英文界面同步双语。
+- **工程与文档**：`Cargo.toml` 版本 `0.3.0`；`.gitignore` 增加本地发布产物忽略（`/lexicode-v*-windows-x64.zip*`、`/lexicode-v*-windows-x64-setup.exe*`、`/SHA256SUMS.txt`）；测试增至 **172 passed = 132 单元 + 40 集成**（单元：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 17、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 24、`uia` 10、`wordbook` 17；集成 40 不变）；全部离线、不调用真实 LLM/网络；README / README.en.md / CONTRIBUTING / CHANGELOG 与 v0.3 同步；`docs/SIGNING.md` 新增。README 截图章节补充 `docs/images/streaming.png` 与 `docs/images/settings-tts.png`。
+
+### 变更
+
+- 查词与整句翻译从非流式改为流式（SSE）优先；等待与生成中的状态文案改为流式状态；流式期间禁用「加入生词本」「重新解释 / 重新翻译」；非流式 `explain()` / `explain_text()` 仍保留供兼容与测试。
+- 朗读从「仅 SAPI」改为「在线音色优先 + SAPI 回退」：默认 `tts_engine = auto` 时短英文先试有道再百度、其余先用百度；`sapi` 或 `tts_cache = false` 时只走 SAPI；音频缓存从仅 WAV 扩展为 WAV + MP3（分域 key）；清除音频缓存同时停播并删 `.wav` / `.mp3`。
+- 请求兼容逻辑扩展到流式：400/422 响应体含 `thinking` 或 `stream_options` 时去掉对应字段重试一次（与旧 thinking 重试逻辑一致）。
+- 发布流水线从「zip + `.sha256`」扩展为「zip + NSIS 安装包 + 各 `.sha256` + `SHA256SUMS.txt`」并支持可选代码签名；tag 版本仍必须与 `Cargo.toml` 的 `version` 一致。
+- 文档：README / README.en.md 增加流式输出、在线 TTS、安装包与签名说明与两张 v0.3 截图，配置字段补 `tts_engine`（19 个字段），已知限制与测试数更新；CONTRIBUTING 更新测试基线（172 = 132 + 40，`tts` 24、`llm` 17）、模块与发布/签名说明。
+
+### 修复
+
+- 修复流式输出中途换词时旧流覆盖新结果的问题：`lookup_seq` 递增并在 `Delta` 处理时校验序号与当前词条，不匹配即丢弃；迟到/过期结果不再写入当前显示。
+- 修复流式生成中途出错时已生成内容丢失的问题：错误时保留界面已生成部分并提示「生成中断：…（已保留已生成的部分内容）」；该次未完成，不写查询缓存、不计完成记录。
+- 修复在线 TTS 下载中断或缓存文件损坏导致朗读失败的问题：先写 `.tmp` 再原子改名，校验 MP3（ID3/帧同步、>512 字节、非 JSON），坏缓存自动删除并重试下一候选，下载中断不写缓存；失败自动回退 SAPI。
+- 修复兼容网关不认 `stream_options` / `thinking` 时流式请求直接失败的问题：400/422 且响应体提到对应字段时去掉该字段重试一次。
+- 修复在线朗读无法停止或退出后仍在播放的问题：`stop()`、退出与新朗读都会停掉 MCI 在线播放并结束 SAPI 子进程。
+
+### 已知限制
+
+详见 [README.md](README.md) 的「已知限制」，要点如下：
+
+- **流式输出**：依赖服务端支持 SSE；若服务端不返回末尾 usage，则没有用量行、本次统计按 0 token 记；中途出错保留界面已生成内容，但该次不写查询缓存、不计完成记录；总超时仍为 120 秒。
+- **在线音色**：依赖百度/有道公开 HTTP 接口，接口变更、限流或网络不通会回退 SAPI；`tts_cache = false` 时强制 SAPI（在线音源必须走缓存）；未采用 Edge TTS（开发机网络下其端点 TLS 握手被重置，不可用）；非 Windows 平台不支持朗读。
+- **安装包与签名**：NSIS 安装包本地实测通过，但**未在 GitHub runner 上实跑 v0.3.0 发布**，`v0.3.0` tag 尚未创建、GitHub Release 待发布；未配置签名证书，签名路径未真机验证（仅有 workflow 代码）；未配置时发布未签名产物，首次运行可能触发 SmartScreen；没有自动更新、MSI、崩溃上报或遥测。
+- **请求**：思考模式仅对 `api.deepseek.com` 生效；查询缓存 key 不含 `thinking` / `max_tokens` / `temperature`，改这些参数不会自动失效旧缓存。
+- **取词 / 热键 / 托盘 / 本地化 / 数据目录 / 导入导出 / 生词本**：与 0.2.0 相同（见下方 0.2.0 小节与 README）。
+- **平台**：面向 Windows 10/11；非 Windows 平台未适配、未验证。
 
 ## [0.2.0] - 2026-12-20
 
@@ -57,6 +100,8 @@
 - 修复整句翻译的若干布局与结果处理问题（已推送提交 `f300ffd`），并在 v0.2 中补齐文本模式与缓存/生词本/统计的隔离。
 
 ### 已知限制
+
+> 以下为 `0.2.0` 发布时的已知限制记录；`0.3.0` 已补上的能力（流式输出、在线音色、NSIS 安装包与可选签名）见上方 `[0.3.0]` 小节。
 
 详见 [README.md](README.md) 的「已知限制」，要点如下：
 

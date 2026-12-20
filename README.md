@@ -15,11 +15,11 @@
 
 [![demo](docs/images/demo.gif)](docs/images/demo.gif)
 
-> **TL;DR（English）**：LexiCode is a Windows desktop AI dictionary & translator for developers — press a global hotkey over any selected identifier, word, or sentence to split `camelCase`/`snake_case`, explain it in coding context, translate, speak with TTS, and save to a SQLite wordbook. Works with DeepSeek (default) or any OpenAI-compatible API. Rust + egui, MIT.
+> **TL;DR（English）**：LexiCode is a Windows desktop AI dictionary & translator for developers — press a global hotkey over any selected identifier, word, or sentence to split `camelCase`/`snake_case`, stream an explanation in coding context, translate, speak with online or SAPI TTS, and save to a SQLite wordbook. Works with DeepSeek (default) or any OpenAI-compatible API. Rust + egui, MIT.
 
-**下载**：从 [Releases](https://github.com/qui-kong-qi/LexiCode/releases/latest) 下载 `lexicode-v0.2.0-windows-x64.zip`，解压后运行 `lexicode.exe`；首次使用在「设置」页填入 API Key（也支持 `DEEPSEEK_API_KEY` 环境变量）。需要 Windows 10/11 x64。
+**下载 / 安装**：从 [Releases](https://github.com/qui-kong-qi/LexiCode/releases/latest) 下载预编译包：安装版 `lexicode-v<版本>-windows-x64-setup.exe`（NSIS 安装包，按当前用户安装，无需管理员权限），或便携版 `lexicode-v<版本>-windows-x64.zip`（解压后运行 `lexicode.exe`）。当前已发布的最新版本为 `v0.2.0`（只有便携版 zip）；`v0.3.0` 的 zip 与 `-setup.exe` 待发布后以 Release 页面为准。首次使用在「设置」页填入 API Key（也支持 `DEEPSEEK_API_KEY` 环境变量）。需要 Windows 10/11 x64；未签名产物首次运行可能触发 SmartScreen 提示，详见 [docs/SIGNING.md](docs/SIGNING.md)。
 
-**LexiCode 是一个 Windows 桌面 AI 编程词典**：在任意应用里选中代码标识符、英文单词、报错或一段中英文，按一下全局热键（默认 `Ctrl+Alt+D`），它会把 `getUserById`、`XMLHttpRequest`、`Vec<T>` 这样的词先拆开再按**编程语境**解释、翻译并支持朗读，还能收进 SQLite 生词本。
+**LexiCode 是一个 Windows 桌面 AI 编程词典**：在任意应用里选中代码标识符、英文单词、报错或一段中英文，按一下全局热键（默认 `Ctrl+Alt+D`），它会把 `getUserById`、`XMLHttpRequest`、`Vec<T>` 这样的词先拆开，再按**编程语境**流式解释（边生成边显示）、翻译并支持朗读（在线音色或离线 SAPI），还能收进 SQLite 生词本。
 
 ## 为什么不用普通翻译插件或聊天框
 
@@ -47,11 +47,19 @@
 
 - 按 `camelCase` / `PascalCase` / `snake_case` / `kebab-case`、数字边界与缩写边界拆分：`getUserById` → `get` / `User` / `By` / `Id`，`XMLHttpRequest` → `XML` / `Http` / `Request`，`HTTPServer` → `HTTP` / `Server`。
 - 规范化输入：去掉首尾空白、引号、常见中英文标点；保留泛型（`Vec<T>`、`Option<Vec<T>>` 不拆坏，`<Vec<T>>` → `Vec<T>`，`<div>` → `div`）。
-- 解释走 OpenAI 兼容的 `/chat/completions` 接口（**非流式**），默认 DeepSeek（`https://api.deepseek.com` 的 `deepseek-flash`），也可改 Base URL / 模型接入任意兼容服务。
+- 解释走 OpenAI 兼容的 `/chat/completions` 接口，查词页与整句翻译使用**流式输出（SSE）**；默认 DeepSeek（`https://api.deepseek.com` 的 `deepseek-flash`），也可改 Base URL / 模型接入任意兼容服务。非流式的 `explain()` / `explain_text()` 仍保留在库内供兼容与测试使用。
 - 回答分「简洁 / 详解」两档：简洁档目标是 150–250 字并自动把实际 `max_tokens` 压到不超过 600；详解档给完整六段（一句话、词义、拆分、编程语境、作用与场景、易混与示例）。
 - 「思考模式」：仅当 Base URL 指向 `api.deepseek.com` 时发送 `thinking` 字段（默认关闭）；接口若以 400/422 拒绝该字段，会去掉后重试一次。
 - 解释语言可选 8 种：简体中文、English、日本語、한국어、Français、Deutsch、Español、Русский；词条、标识符与代码保持原文，只切换输出语言。
 - 解释结果用内置 Markdown 渲染（标题、无序列表、行内粗体与行内代码；不渲染表格、代码块、链接、有序列表）。
+
+### 流式输出（SSE）
+
+- 查词与整句翻译请求 `stream: true`，并通过 `stream_options: { "include_usage": true }` 要求服务端在末尾 chunk 返回 usage；解析 `data:` 行、`[DONE]`、只带 usage 的末尾 chunk，以及流内返回的 error 对象。
+- 结果区边收边渲染：等待首段时结果区显示 spinner 与「模型思考中… / 模型翻译中…」；收到首段后状态栏显示「正在生成「词条」…」，结果区出现 spinner 与「正在生成…」；完成后照常显示 usage 行，并写入 `lookups` 统计与 `lookup_cache` 查询缓存。
+- 流式期间「加入生词本」「重新解释 / 重新翻译」按钮禁用；换词或重新查询会递增 `lookup_seq` 并丢弃旧流，旧结果不会覆盖当前词条。
+- 中途出错时保留界面上已生成的部分内容，并提示「生成中断：{错误}（已保留已生成的部分内容）」；该次未完成，不写查询缓存、不计入完成记录。
+- 兼容性重试：请求被 400/422 拒绝且错误信息包含 `thinking` 或 `stream_options` 时，会去掉对应字段重试一次（与思考模式兼容逻辑一致）。
 
 ### 整句 / 文本翻译
 
@@ -67,6 +75,7 @@
 - 「重新解释 / 重新翻译」会绕过生词本和缓存，强制重新请求模型；点击「加入生词本」时使用当前显示的结果。
 - 「查询与缓存」统计展示今日/累计查询次数与输出 token；缓存的命中计数单独保存在 `lookup_cache` 表。生词本直接命中的词条不计入查询次数；缓存命中和整句翻译会记入查询统计（缓存命中按 0 token 记）。
 - 设置页可「清除查询缓存」（不影响生词本与查词统计）和「清除音频缓存」。
+- 流式生成在完成后照常记入查询统计与查询缓存；中途中断的未完成结果不写入。
 
 ### 生词本与导入导出
 
@@ -77,10 +86,13 @@
 
 ### 朗读
 
-- 使用 Windows 自带的 PowerShell + `System.Speech`（SAPI）朗读；子进程带 `CREATE_NO_WINDOW`，不闪控制台窗口；界面关闭或切换朗读时自动终止朗读子进程（`Drop` 也会清理）。
-- 多词标识符按拆分结果用空格连接后朗读（`getUserById` → “get User By Id”）；中文按默认语音，纯英文尽量选 en-US 语音。
-- 「缓存朗读音频」（`tts_cache`，默认开启）：首次把朗读生成 WAV 存到 `<数据目录>\audio\<哈希>.wav`，之后用 `PlaySound` 异步播放，更快且可离线重播；关闭后每次都用 PowerShell 即时朗读、不写缓存。
-- 查词页与生词本页都有「停止朗读」按钮；设置页可「清除音频缓存」（只删缓存目录顶层的 `.wav` / `.mp3`，不影响生词本）。
+- 朗读引擎可选：`auto`（自动，在线优先，默认）、`baidu`（在线 · 百度女声）、`youdao`（在线 · 有道，适合英文词）、`sapi`（离线 · Windows SAPI）；设置页「朗读」区有「朗读引擎」下拉与说明。
+- **在线音色**：使用百度 / 有道公开 HTTP MP3 接口，通过 Windows MCI（`mciSendStringW`）播放，**不需要 API Key**。`auto` 对短英文（≤60 个可打印 ASCII 字符）先试有道再试百度，其余文本用百度；所选在线音源失败时按候选顺序回退（如 `youdao` → 百度），全部在线失败再回退 SAPI。未采用 Edge TTS：开发机网络下其端点 TLS 握手被重置（不可用）。
+- **离线 SAPI**：使用 Windows 自带的 PowerShell + `System.Speech`（SAPI）朗读；子进程带 `CREATE_NO_WINDOW`，不闪控制台窗口；界面关闭或切换朗读时自动终止朗读子进程（`Drop` 也会清理）。多词标识符按拆分结果用空格连接后朗读（`getUserById` → “get User By Id”）；中文按默认语音，纯英文尽量选 en-US 语音。
+- **音频缓存**（`tts_cache`，默认开启）：SAPI 生成 WAV 到 `<数据目录>\audio\<哈希>.wav`，在线音色下载 MP3 到 `<数据目录>\audio\<哈希>.mp3`（两者缓存 key 按域隔离）；首次之后优先播放缓存，可离线重播。在线下载先写 `.tmp` 再原子改名；校验 MP3 像样（ID3/帧同步、>512 字节、非 JSON）；下载中断不写缓存；坏缓存会自动删除并重试下一候选。`tts_cache = false` 时强制走 SAPI、不写缓存（在线音源必须走缓存）。
+- 查词页与生词本页都有「停止朗读」按钮，停止时会停掉在线播放并结束朗读子进程；设置页可「清除音频缓存」（只删缓存目录顶层的 `.wav` / `.mp3`，不影响生词本）。
+- 朗读成功后状态栏显示所用音色，如「正在朗读「getUserById」（在线音色 · 有道）」或「…（离线音色 · SAPI）」；英文界面同步显示英文音色名。
+- 在线音色依赖第三方公开接口，接口变更、限流或网络不通时会回退 SAPI；非 Windows 平台不支持朗读（stub）。
 
 ### 取词：全局热键、UIA 与剪贴板
 
@@ -109,6 +121,13 @@
 - 顶栏「置顶 / 已置顶」按钮切换窗口置顶并立即写盘；设置页可勾选「窗口置顶」「固定窗口大小」（保存后生效，固定大小时禁用缩放与最大化）。
 - 图标、主题、界面语言与窗口设置都在设置页「外观」「窗口」「启动」区完成。
 
+### 安装包与代码签名
+
+- **NSIS 安装包**（`installer/lexicode.nsi`）：按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`，无需管理员权限；创建开始菜单与桌面快捷方式；写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode`，在「设置 → 应用」里可见并可卸载；卸载只删除程序文件、快捷方式与卸载项，**保留** `%APPDATA%\LexiCode` 下的设置、生词本与音频缓存（或你自定义的数据目录）。安装前如果 LexiCode 正在托盘运行，请先从托盘右键「退出」。
+- **发布流水线**（`.github/workflows/release.yml`）：推送 `v*` tag 时构建 release → 校验 tag 与 `Cargo.toml` 版本 → 可选签名 → 打包便携版 `lexicode-v<ver>-windows-x64.zip` 与 `lexicode-v<ver>-windows-x64-setup.exe` → 生成各 `.sha256` 与 `SHA256SUMS.txt` → 发布 GitHub Release。
+- **可选代码签名**：配置仓库 Secrets `WINDOWS_SIGN_CERT_PFX_BASE64`、`WINDOWS_SIGN_CERT_PASSWORD` 后，流水线用 `signtool`（SHA-256 + RFC 3161 时间戳）给 exe 与安装包签名并校验；未配置时输出 warning 并发布未签名产物。证书准备、Secrets 配置、本地签名/验证与 SmartScreen 说明见 [docs/SIGNING.md](docs/SIGNING.md)。
+- 当前版本 `0.3.0` 的安装包与签名能力已完成并在本地实测（详见「项目状态」）；`v0.3.0` tag 尚未创建、GitHub Release 待发布，签名路径未配置真实证书、未真机验证。
+
 ### 数据目录
 
 - 默认数据目录 `%APPDATA%\LexiCode`；可在设置页「数据目录」选择其他绝对路径，或设环境变量 `LEXICODE_DATA_DIR`（优先级：`LEXICODE_DATA_DIR` > `settings.data_dir` > 默认目录）。`settings.json` 本身永远留在 `%APPDATA%\LexiCode`。
@@ -116,7 +135,7 @@
 
 ## 截图
 
-以下截图来自 v0.2.0 真机 E2E（Windows 11；测试使用隔离配置与测试数据，界面文案为简体中文，另附英文界面一例；不含 API Key 或真实用户数据）：
+以下截图来自 v0.2.0 / v0.3.0 真机 E2E（Windows 11；测试使用隔离配置与测试数据，界面文案为简体中文，另附英文界面一例；不含 API Key 或真实用户数据）：
 
 | 查词 · 简洁档（含 usage 行） | 查词 · 详解档 | 查询缓存命中（0 token） |
 | --- | --- | --- |
@@ -132,6 +151,10 @@
 ![设置页 · 中部](docs/images/settings-mid.png)
 ![设置页 · 底部](docs/images/settings-bottom.png)
 
+| 流式生成中（v0.3） | 设置页「朗读」区：朗读引擎下拉（v0.3） |
+| --- | --- |
+| ![流式生成中](docs/images/streaming.png) | ![设置页朗读区](docs/images/settings-tts.png) |
+
 ## 快速开始
 
 ### 环境要求
@@ -140,7 +163,16 @@
 - Rust stable 与 **MSVC** 工具链（`rustup` 安装；需要 Visual Studio Build Tools 的 C++ 组件）。
 - 运行与朗读需要系统自带的 `powershell.exe` 与 SAPI 语音；Windows 10/11 默认具备。
 - `rc.exe`（Windows SDK）可选：只在构建时嵌入 exe 图标与版本信息，缺失时仅警告。
+- NSIS（`makensis`）仅在本地构建安装包时需要；`signtool.exe` 仅在本地做代码签名时需要（见 [docs/SIGNING.md](docs/SIGNING.md)）。
 - 不需要 Node.js、Python 或额外运行时；构建依赖由 Cargo 拉取（`rusqlite` bundled 会编译 SQLite）。
+
+### 安装（NSIS 安装包）
+
+- 运行 `lexicode-v<版本>-windows-x64-setup.exe`：按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`，无需管理员权限；创建开始菜单与桌面快捷方式；写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode`，可在「设置 → 应用」卸载。
+- 安装前如果 LexiCode 正在托盘运行，请先从托盘右键「退出」，否则文件被占用会导致覆盖安装失败。
+- 卸载只删除程序文件、快捷方式和卸载项，**保留** `%APPDATA%\LexiCode`（或自定义数据目录）下的设置、生词本与音频缓存。
+- 也可以继续使用便携版 zip（解压即用）。`v0.3.0` 的 zip 与 `-setup.exe` 待发布后在 Releases 页面提供，并附带各 `.sha256` 与 `SHA256SUMS.txt`。
+- 代码签名是可选的：未配置签名证书时发布的是未签名产物，首次运行会出现 SmartScreen「未知发布者」提示；证书准备、Secrets 配置、流水线行为与本地验证见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ### 运行
 
@@ -151,7 +183,7 @@ cargo run --release --locked
 
 - 首次构建会下载并编译依赖，耗时数分钟；产物为 `target/release/lexicode.exe`。
 - 也可以用 `cargo run --release`（不锁定依赖版本）；`--minimized` 可让程序启动后直接驻留托盘：`cargo run --release -- --minimized`。
-- 当前仓库为 Windows 桌面应用，无安装包；直接运行 exe 即可。不要与 `cargo build` / `cargo test` 同时跑多个 Cargo，以免抢 `target/` 锁（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+- 本地未打包时直接运行 exe 即可；仓库另提供 NSIS 安装脚本（`installer/lexicode.nsi`）与 release 流水线，本地构建安装包需要安装 NSIS，见 [docs/SIGNING.md](docs/SIGNING.md)。不要与 `cargo build` / `cargo test` 同时跑多个 Cargo，以免抢 `target/` 锁（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ### 第一次使用
 
@@ -164,7 +196,7 @@ cargo run --release --locked
 
 ### 配置文件字段
 
-`settings.json` 位于 `%APPDATA%\LexiCode\settings.json`（当前用户的 Roaming 应用数据目录；下文统一用 `%APPDATA%` 表示）。所有字段都有默认值，**旧配置缺字段或多出未知字段都能正常读取**，JSON 损坏或读不到时回退为默认配置。
+`settings.json` 位于 `%APPDATA%\LexiCode\settings.json`（当前用户的 Roaming 应用数据目录；下文统一用 `%APPDATA%` 表示）。所有字段都有默认值（当前共 19 个字段），**旧配置缺字段或多出未知字段都能正常读取**，JSON 损坏或读不到时回退为默认配置。
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -182,7 +214,8 @@ cargo run --release --locked
 | `answer_style` | `compact` | 默认回答档位：`compact`（简洁）/ `detailed`（详解）；非法值回退 `compact` |
 | `explain_language` | `zh-CN` | 解释输出语言：`zh-CN` / `en-US` / `ja-JP` / `ko-KR` / `fr-FR` / `de-DE` / `es-ES` / `ru-RU` |
 | `data_dir` | `""` | 数据目录；空 = 默认 `%APPDATA%\LexiCode`，非空必须是绝对路径 |
-| `tts_cache` | `true` | 是否缓存朗读音频（WAV 到 `<数据目录>\audio`） |
+| `tts_cache` | `true` | 是否缓存朗读音频（SAPI WAV 或在线 MP3 到 `<数据目录>\audio`）；`false` 时强制 SAPI、不写缓存 |
+| `tts_engine` | `auto` | 朗读引擎：`auto`（自动，在线优先）/ `baidu` / `youdao` / `sapi`；非法值回退 `auto` |
 | `conflict_processes` | `[]` | 热键冲突白名单（exe 名或路径；逗号/分号/换行分隔；默认空 = 绝不结束任何进程） |
 | `theme` | `auto` | 界面主题：`auto` / `light` / `dark`；非法值回退 `auto` |
 | `ui_language` | `zh-CN` | 界面语言：`zh-CN` / `en-US`；非法值回退 `zh-CN` |
@@ -206,6 +239,7 @@ cargo run --release --locked
   "explain_language": "zh-CN",
   "data_dir": "",
   "tts_cache": true,
+  "tts_engine": "auto",
   "conflict_processes": [],
   "theme": "auto",
   "ui_language": "zh-CN"
@@ -221,12 +255,12 @@ cargo run --release --locked
 
 - `endpoint()` 会先去掉 `base_url` 末尾的 `/`：若已以 `/chat/completions` 结尾就原样使用，否则追加 `/chat/completions`。
 - 例：`https://api.deepseek.com` → `https://api.deepseek.com/chat/completions`；`https://api.deepseek.com/chat/completions` 保持不变；`https://api.openai.com/v1` → `https://api.openai.com/v1/chat/completions`。
-- 请求为同步阻塞 HTTP（`reqwest` blocking），连接超时 15 秒、总超时 120 秒；请求体含 `stream: false`，即**非流式**。
+- 请求为 `reqwest` blocking 的 HTTP 流式请求（SSE），连接超时 15 秒、总超时 120 秒；先请求 `stream: true` 与 `stream_options: { "include_usage": true }`；若被 400/422 拒绝且响应体包含 `thinking` / `stream_options`，会去掉对应字段重试一次（非流式 `explain()` / `explain_text()` 仍保留供兼容与测试）。
 
 ### 兼容性
 
 - 读取时自动补全空白的 `base_url` / `model` 为默认值；`max_tokens` 过小（如 0）实际发送时会兜底为至少 1（设置页滑块范围 200–4000）；JSON 字段类型写错导致整份配置解析失败时，会整体回退为默认配置。
-- 不认识的字段会被忽略；缺失的新字段用默认值（例如没有 `thinking` 的旧配置按关闭处理）。
+- 不认识的字段会被忽略；缺失的新字段用默认值（例如没有 `thinking` 的旧配置按关闭处理，没有 `tts_engine` 的旧配置按 `auto` 处理）。
 
 ## 数据位置
 
@@ -234,7 +268,7 @@ cargo run --release --locked
 | --- | --- |
 | `%APPDATA%\LexiCode\settings.json` | 配置；**无论数据目录怎么改都固定在这里** |
 | `<数据目录>\wordbook.db` | SQLite：生词本（`words`）、查询缓存（`lookup_cache`）、查词统计（`lookups`） |
-| `<数据目录>\audio\*.wav` | 朗读音频缓存（`tts_cache = true` 时生成） |
+| `<数据目录>\audio\*.wav` / `*.mp3` | 朗读音频缓存（SAPI WAV 或在线 MP3，`tts_cache = true` 时生成） |
 | `<数据目录>` | 默认等于 `%APPDATA%\LexiCode`；可被 `data_dir` 或 `LEXICODE_DATA_DIR` 覆盖 |
 
 - `%APPDATA%` 不存在时，默认目录会回退到 `%USERPROFILE%\.lexicode`（再退到 `$HOME/.lexicode` 或当前目录 `./.lexicode`）。
@@ -248,7 +282,7 @@ cargo run --release --locked
 1. 在浏览器、编辑器、终端等任意应用里选中一个词、标识符、报错或一段文本。
 2. 按 `Ctrl+Alt+D`（若你改过键，按新的组合）。
 3. 程序优先用 UI Automation 读取当前焦点元素的选区；取不到则回退到模拟 `Ctrl+C`，读取新复制的内容后恢复剪贴板里的纯文本原文；若没取到选区，则沿用剪贴板原有文本并在状态栏提示。
-4. 窗口自动恢复/显示并置前（窗口在托盘或最小化时也可用），按规则进入词条解释或整句翻译；结果区顶部显示本次档位与 token 用量（或缓存命中 0 token）。
+4. 窗口自动恢复/显示并置前（窗口在托盘或最小化时也可用），按规则进入词条解释或整句翻译；结果区边收边渲染（流式），完成后顶部显示本次档位与 token 用量（或缓存命中 0 token）。
 5. 取词结果若是词条，可点「加入生词本」；开启 `auto_save` 时成功的词条解释会自动入库。
 
 说明：界面不会告诉你本次是 UIA 还是 `Ctrl+C` 取的词；两者都不会主动把选区文本写进剪贴板（`Ctrl+C` 回退路径只做「读、还原」）。在管理员权限窗口、禁止复制的应用、远程桌面等场景中 `Ctrl+C` 可能失败或拿到旧剪贴板内容。
@@ -264,6 +298,7 @@ cargo run --release --locked
 ### 查词页
 
 - 输入框：输入单词、标识符或一段文本，回车或点「解释 / 翻译」发起查询；查询中按钮显示「查询中…」并禁用重复提交。
+- 查询为流式生成：等待首段时结果区显示 spinner 与「模型思考中… / 模型翻译中…」；收到首段后状态栏显示「正在生成「词条」…」，结果区出现「正在生成…」；生成期间「加入生词本」「重新解释 / 重新翻译」禁用（完成后恢复）。中途出错会保留已生成部分并提示「生成中断：…（已保留已生成的部分内容）」。
 - 当输入像代码标识符且能拆分出多个词时，输入框下方显示「拆分」与各词 chips。
 - 「回答」分段（简洁 / 详解）只在词条模式下显示；文本模式不显示该切换（文本翻译按设置里的默认 `answer_style` 发送）。切换档位时，如果当前结果正是该词，会自动重新请求；否则在下次点「解释」时生效。
 - 结果区按钮：
@@ -293,7 +328,7 @@ cargo run --release --locked
 
 1. **外观**：主题（跟随系统 / 浅色 / 深色）与界面语言（简体中文 / English）；保存后立即切换，主题选「跟随系统」时会跟随 Windows 深浅色变化。
 2. **模型接口**：API Key（密码框，可点「显示」查看）、Base URL、模型、`max_tokens` 滑块 200–4000、`temperature` 滑块 0.0–1.5、自动加入生词本、思考模式、默认回答档位（简洁 / 详解）、解释语言、窗口置顶、固定窗口大小、开机自动启动（静默到托盘）。
-3. **朗读**：缓存朗读音频开关。
+3. **朗读**：「朗读引擎」下拉（自动（在线优先）/ 在线 · 百度女声 / 在线 · 有道（英文词）/ 离线 · Windows SAPI）、缓存朗读音频开关，以及说明「自动：英文词优先百度/有道在线音色，失败或中文内容回退 SAPI；在线朗读需要联网，首次播放后会缓存到 <数据目录>/audio。」
 4. 按钮行：「保存设置」「恢复默认」「保存并测试连接」；「恢复默认」只重置当前编辑值（未保存），「保存并测试连接」会先保存再发一次 `ping`（`max_tokens=1`）。
 5. **数据与热键**：数据目录（输入框 + 「更改目录…」+「恢复默认」+「打开目录」，下方显示当前生效目录及其来源）、全局热键（输入 + 「应用」+ 当前生效）、热键冲突白名单、设置文件与生词本的实际路径。
 6. **查询与缓存**：查询/输出 token 统计、查询缓存条数、「清除查询缓存」「清除音频缓存」；以及 API Key 仅保存在本机 `settings.json`、环境变量 Key 不落盘的提示。
@@ -304,9 +339,10 @@ cargo run --release --locked
 ### 缓存、统计与朗读缓存
 
 - 查询缓存的 key 包含词条、回答档位、模型、解释语言、`PROMPT_VERSION`；**不包含** `thinking`、`max_tokens`、`temperature`。如果改了这些参数或提示词却想立即看到新结果，点「重新解释」强制刷新；升级提示词时靠提升 `PROMPT_VERSION` 让旧缓存自然失效。
-- 只有非文本模式下、成功且未被 `length` 截断的解释才会写缓存；缓存命中记 1 次查询、0 输出 token；生词本直接命中不计查询。
+- 只有非文本模式下、成功且未被 `length` 截断的解释才会写缓存；流式请求只有在完整结束（收到成功结果）后才写缓存；中途出错会保留界面已生成部分，但不写缓存、不计完成记录。缓存命中记 1 次查询、0 输出 token；生词本直接命中不计查询。
 - 查询缓存命中同样会显示结果但**不会**自动写入生词本（`auto_save` 只在真正请求模型并成功后触发）。
 - 清除查询缓存只删 `lookup_cache`；清除音频缓存只删缓存目录顶层 `.wav` / `.mp3`；两者都不影响生词本与 `lookups` 统计。
+- 朗读缓存分两域：SAPI 使用 `.wav`（`sapi-wav-v1` 域），在线音色使用 `.mp3`（百度 / 有道各自域）；清除音频缓存会先停掉在线播放，再删除缓存目录顶层的 `.wav` / `.mp3`，不影响生词本、查询缓存与统计。
 
 ### 数据目录迁移
 
@@ -365,20 +401,20 @@ cargo run --release --locked
   3. **纯词表**：没有制表符的行按「只有词条、解释为空」导入。
 - 导入同样按词条 upsert；已有词条会被更新解释；只要文件里任意一行看起来像块头（`=== 词条 ===`），整个文件就按块格式解析；因此词条名恰好是这种形状时由导出时的 `\` 转义来保证往返。
 
-## 项目状态（0.2.0）
+## 项目状态（0.3.0）
 
-> - **版本**：`Cargo.toml` 为 `0.2.0`；v0.2 的改动已提交到 `main`（`7e8f80f`），并已打 `v0.2.0` tag 发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256`，2026-12-20）。
-> - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**157 passed = 117 单元 + 40 集成**；release 产物 `target/release/lexicode.exe`（12,114,944 字节，2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.2.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
-> - **单实例（C-续4）**：已完成（2026-12-20 真机验证通过：重复启动会激活已有窗口；关闭到托盘、最小化、`--minimized` 场景均只保留一个进程）。C-续4 剩余的热键注册失败提示卡 / 重试 / 换键已在 v0.2 中实现（真机状态见下方「真机验证」）。
-> - **真机验证**：已通过——设置页滚动与数据目录行换行、真实整句翻译与布局、主题/界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US、TTS 音频缓存与停止、数据目录迁移与清除缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项（详见 `CHANGELOG.md`）。
-> - **CI / Release**：工作流已跑通：`7e8f80f` 的 CI 运行成功（fmt/clippy/test/build），`v0.2.0` tag 的 Release 运行成功并发布预编译包（Actions 运行 50580646101 / 50580631828）。
+> - **版本与发布状态**：`Cargo.toml` 为 `0.3.0`；v0.3 的改动**尚未提交/推送**（已推送的 `main` 仍为 v0.2.0 的 `7e8f80f`），`v0.3.0` tag 尚未创建、GitHub Release 待发布。已发布的最新 Release 是 `v0.2.0`（2026-12-20，`main` `7e8f80f`、tag `v0.2.0`，资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 成功）。
+> - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**172 passed = 132 单元 + 40 集成**；release 产物 `target/release/lexicode.exe`（12,187,648 字节，2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.3.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
+> - **真机验证**：v0.2 全量 E2E 已通过（整句翻译与布局、主题/界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US、TTS WAV 缓存/停止、数据目录迁移与清缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项）。v0.3 新增项已实测：流式逐字输出（约 1.5s 时已显示半段内容 +「正在生成」spinner，4.9s 完成，usage 行与缓存照常）、重复查询缓存命中、`tts_engine=auto` 短英文自动使用「在线音色 · 有道」并写入 `*.mp3`（5,184 B）、`tts_engine=baidu` 中文「异步编程」使用「在线音色 · 百度」并写入 `*.mp3`（12,384 B）、停止朗读正常、设置页「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）、zh/dark 设置页无裁剪。
+> - **安装包**：本地实测 `makensis` 构建 `lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（2026-12-20 13:54:07）；静默安装后文件、桌面/开始菜单快捷方式、HKCU 卸载项（DisplayVersion 0.3.0）与安装版 exe 启动（窗口标题 LexiCode）均正常；静默卸载后文件、快捷方式、注册表全部删除，`%APPDATA%\LexiCode` 保留。
+> - **CI / Release**：`v0.2.0` 的 CI 与 Release 在 GitHub Actions runner 上成功；**v0.3.0 尚未在 GitHub runner 上实跑发布**，也未配置签名证书（签名路径仅 workflow 代码，未真机验证）；未配置签名时发布未签名产物，SmartScreen 会提示「未知发布者」，详见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ## 已知限制
 
 以下均按当前实现如实列出，未实现的不会写成已实现：
 
 - **面向 Windows，其它平台未支持/未验证**：热键、UI Automation、模拟 `Ctrl+C`、SAPI 朗读、托盘、开机自启、单实例都依赖 Windows API；非 Windows 上这些能力要么是空实现、要么返回错误提示，项目没有针对其它平台做适配或测试。
-- **请求非流式**：要等模型完整返回才显示；慢模型或开启思考模式时等待较久（总超时 120 秒）。
+- **流式输出**：依赖服务端支持 SSE；若服务端不返回末尾 usage，则没有用量行、本次统计按 0 token 记；中途出错会保留界面已生成的部分内容，但该次不写查询缓存、不计完成记录；总超时仍为 120 秒，部分兼容网关可能不认 `stream_options`（会自动去掉重试一次）。
 - **UIA 取词只在开发机上做过验证，尚未在真实应用上逐一实测**：仅读取焦点元素及其最多 6 层父元素的 TextPattern 选区，超过 500ms 预算或任何失败都会回退 `Ctrl+C`；管理员权限窗口等场景可能无法读取。
 - **`Ctrl+C` 回退会临时覆盖剪贴板，且只还原纯文本**：图片、富文本、文件列表等非文本剪贴板内容无法还原；取不到选区时会沿用旧剪贴板内容（状态栏有提示，但用户可能误以为取到了新选区）；在禁止复制/ Electron 自绘选区/远程桌面等场景可能失败或取到旧内容；`SendInput` 也可能被系统或安全软件拒绝。非 Windows 或未取到选区时行为同理。
 - **热键**：只有一个全局热键；热键管理器初始化失败或注册被占用时热键不可用（提示卡/设置页可重试或换键）；提示卡白名单需要用户手动填写并二次确认，默认不会结束任何进程；热键组合保存在 `settings.json`，程序不会自动探测可用组合。
@@ -388,12 +424,12 @@ cargo run --release --locked
 - **查询缓存**：只缓存非截断的词条解释；缓存 key 不含 `thinking` / `max_tokens` / `temperature`，改这些参数不会自动失效；提示词变化需要靠提升 `PROMPT_VERSION` 失效；缓存命中不会触发 `auto_save`；从生词本直接读到的结果可能是旧解释，需要点「重新解释」刷新。
 - **简洁档**：实际 `max_tokens` 上限 600，即使设置里调到 4000 也不会用满；被截断的结果不会写缓存并会在结果末尾提示。
 - **生词本**：搜索只匹配词条不匹配解释；删除无确认、无撤销；不支持在界面直接编辑解释文本（可导出后编辑再导入）；`term` 唯一性按 ASCII 大小写不敏感（SQLite `NOCASE` 只折叠 ASCII），非 ASCII 大小写不视为相同；导入 CSV/Anki/TXT 无单独的合并策略，一律按词条 upsert。
-- **朗读**：依赖本机 PowerShell + SAPI 语音；纯英文会尽量选 en-US 语音，没装对应语音时用默认语音；未实现 Edge TTS 或在线语音；音频缓存仅保存 SAPI 生成的 WAV，清除缓存只删顶层 `.wav` / `.mp3`；朗读与缓存生成使用同一套等待超时，极长文本可能较慢。
+- **朗读**：在线音色依赖百度/有道公开 HTTP 接口，接口变更、限流或网络不通会回退 SAPI（或下一候选）；`tts_cache = false` 时强制 SAPI（在线音源必须走缓存）；未采用 Edge TTS（开发机网络下其端点 TLS 握手被重置，不可用）；非 Windows 平台不支持朗读（stub）。离线 SAPI 依赖本机 PowerShell 与语音包，纯英文会尽量选 en-US 语音，没装对应语音时用默认语音；在线 MP3 缓存与 SAPI WAV 缓存都只存在本机，清除缓存只删缓存目录顶层 `.wav` / `.mp3`。
 - **Markdown 渲染**：只支持 `#` / `##` / `###` 标题、`-` / `*` / `•` 无序列表、行内 `**粗体**` 与 `` `code` ``；有序列表、表格、代码块、链接、图片等原样按纯文本显示。
 - **数据目录**：迁移不删除旧目录、不合并目标已有数据（目标有 `wordbook.db` 就直接用目标的）；`LEXICODE_DATA_DIR` 或 `data_dir` 相对路径会被拒绝并回退默认目录；`settings.json` 不随数据目录迁移；环境变量 `LEXICODE_DATA_DIR` 非法时不会自动清空，只是回退并报错。
 - **环境变量 API Key**：`DEEPSEEK_API_KEY` 只在 `settings.json` 的 `api_key` 为空时生效；保存设置时与当前环境变量相同的 Key 不会被写入磁盘（这是有意的安全行为）；若环境变量被删除或改名，之前依赖它的启动会失去 Key。
 - **思考模式**：只有 Base URL 指向 `api.deepseek.com` 时才会发送 `thinking` 字段；其它兼容接口即使开启该选项也不会发送；被 400/422 以包含 `thinking` 的错误拒绝时会去掉该字段重试一次。
-- **打包与发布**：没有安装包/MSI、自动更新、代码签名；直接分发 exe；`v0.2.0` 已发布 GitHub Release（`lexicode-v0.2.0-windows-x64.zip` + `.sha256`），CI/Release 均为成功；没有安装包/MSI，首次运行可能触发 Windows SmartScreen 提示。
+- **打包与发布**：已提供 NSIS 安装包脚本（本地实测 `-setup.exe` 4,086,729 B）与 release 流水线（zip + 安装包 + 各 `.sha256` + `SHA256SUMS.txt`）；**未在 GitHub runner 上实跑 v0.3.0 发布**，`v0.3.0` tag 尚未创建、Release 待发布；代码签名可选，当前未配置证书、签名路径未真机验证，未配置时发布未签名产物，首次运行可能触发 SmartScreen 提示；没有自动更新、MSI 或 Microsoft Store 分发包；崩溃上报与遥测未实现。
 - **其他**：无崩溃上报、无遥测、无账号系统；单实例激活在托盘消息失败时按窗口标题 `LexiCode` 兜底，改窗口标题会让兜底失效；`max_tokens` 等数值只做 UI 范围限制，手改 JSON 的极端值可能触发接口错误。
 
 ## 开发
@@ -410,22 +446,22 @@ cargo run --release --locked
 ```
 
 - 需要 Rust stable（MSVC）与 Windows；`cargo test` 全部离线运行，不访问网络、不调用真实 LLM、不需要 API Key；测试使用内存 SQLite 或系统临时目录。
-- 不要同时跑多个 Cargo 命令（会抢 `target/` 锁，见 [CONTRIBUTING.md](CONTRIBUTING.md)）；Windows 上 `src/tts.rs` 还有一个 `#[cfg(not(windows))]` 的测试，源码静态 `#[test]` 共 118 个，Windows 上运行 117 个单元测试。
+- 不要同时跑多个 Cargo 命令（会抢 `target/` 锁，见 [CONTRIBUTING.md](CONTRIBUTING.md)）；源码静态 `#[test]` 共 133 个单元（`src/tts.rs` 的 `non_windows_speak_returns_a_chinese_error` 带 `#[cfg(not(windows))]`），Windows 上运行 132 个单元测试 + 40 个集成测试。
 
 ### 测试分布与当前状态
 
-2026-12-20 本地记录：**157 passed = 117 单元 + 40 集成**。
+2026-12-20 本地记录：**172 passed = 132 单元 + 40 集成**。
 
-- 单元测试 117（Windows）：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 13、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 13、`uia` 10、`wordbook` 17。
+- 单元测试 132（Windows）：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 17、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 24、`uia` 10、`wordbook` 17。
 - 集成测试 40：`tests/settings_integration.rs` 6、`tests/term_integration.rs` 10、`tests/regression_integration.rs` 6、`tests/txt_integration.rs` 6、`tests/wordbook_integration.rs` 12。
-- 最近一次验证（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全部通过；release exe 12,114,944 字节、12:13:20 构建、SHA-256 见「项目状态（0.2.0）」。v0.2 的改动已提交到 `main`，tag 与 CI 结果以 GitHub 页面为准。
-- 测试覆盖：`term` 拆分/规范化、`llm` 提示词与错误/截断/token 上限、`wordbook` 增删查/CSV/Anki/TXT 往返、`capture` 剪贴板还原决策、`uia` 选区清洗、`hotkey` 规范化与错误、`conflict` 白名单、`i18n`、`theme`、`tts` 缓存 key 与清理、`single_instance` 互斥量、`app` 取词清洗与 Markdown 行内解析、以及回归测试（CSV/Anki/TXT、thinking 默认值、旧配置兼容）。
+- 最近一次验证（2026-12-20，本地记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全部通过；release exe 12,187,648 字节、13:47:52 构建、SHA-256 见「项目状态（0.3.0）」。v0.3 的改动尚未提交/推送，tag 与 CI/Release 结果以 GitHub 页面为准。
+- 测试覆盖：`term` 拆分/规范化、`llm` 提示词与错误/截断/token 上限/流式 SSE 消息与 payload/兼容重试、`wordbook` 增删查/CSV/Anki/TXT 往返、`capture` 剪贴板还原决策、`uia` 选区清洗、`hotkey` 规范化与错误、`conflict` 白名单、`i18n`、`theme`、`tts` 缓存 key/在线候选/MP3 校验与清理、`single_instance` 互斥量、`app` 取词清洗与 Markdown 行内解析、以及回归测试（CSV/Anki/TXT、thinking 默认值、旧配置兼容）。
 
 ### CI / Release
 
 - `.github/workflows/ci.yml`：在 `windows-latest` 上跑 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`（离线、不读 secrets）。
-- `.github/workflows/release.yml`：推送 `v*` tag 时在 `windows-latest` 上 `cargo build --release --locked`，打包 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与同名 `.sha256`，并创建 GitHub Release；tag 版本必须与 `Cargo.toml` 的 `version` 一致。
-- **状态说明**：CI（提交 `7e8f80f`，run 50580646101）与 Release（`v0.2.0`，run 50580631828）均已成功；`Cargo.toml` 为 `0.2.0`，`v0.2.0` tag 已推送并发布可下载 Release 资产（`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B）。
+- `.github/workflows/release.yml`：推送 `v*` tag 时在 `windows-latest` 上 `cargo build --release --locked` → 校验 tag 版本与 `Cargo.toml` 版本一致 → 可选签名（`WINDOWS_SIGN_CERT_PFX_BASE64` / `WINDOWS_SIGN_CERT_PASSWORD`、可选 `WINDOWS_SIGN_TIMESTAMP_URL`，signtool SHA-256 + RFC 3161 时间戳 + verify）→ 安装 NSIS → 打包 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与 `makensis` 生成的 `lexicode-v<version>-windows-x64-setup.exe` → 可选签安装包 → 生成各 `.sha256` 与 `SHA256SUMS.txt` → 创建 GitHub Release。未配置签名 Secrets 时输出 warning 并发布未签名产物。详见 [docs/SIGNING.md](docs/SIGNING.md)。
+- **状态说明**：`v0.2.0` 的 CI（提交 `7e8f80f`，run 50580646101）与 Release（run 50580631828）已成功，`Cargo.toml` 为 `0.3.0`，`v0.2.0` 已发布（`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B）。v0.3.0 **尚未在 GitHub runner 上实跑发布**，`v0.3.0` tag 尚未创建；安装包只在本地用 `makensis` 实测通过（`lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B，13:54:07 构建），签名路径未配置证书、未真机验证。
 
 ### 目录结构
 
@@ -433,17 +469,18 @@ cargo run --release --locked
 .
 ├── assets/                 # 图标源文件、生成脚本（make_icon.py / make_preview.py）与多尺寸 ico
 ├── build.rs                # Windows 下用 rc.exe 嵌入 exe 图标与 VERSIONINFO
+├── installer/              # NSIS 安装脚本（lexicode.nsi，当前用户安装、快捷方式、卸载项）
 ├── src/
 │   ├── main.rs             # 入口：单实例、设置加载、热键注册、eframe 启动
 │   ├── lib.rs              # 库入口（导出各模块，供集成测试使用）
-│   ├── app.rs              # egui 界面与状态：查词 / 生词本 / 设置、后台线程与缓存
-│   ├── llm.rs              # OpenAI 兼容 /chat/completions 客户端、提示词与回答档位
+│   ├── app.rs              # egui 界面与状态：查词 / 生词本 / 设置、流式渲染、后台线程与缓存
+│   ├── llm.rs              # OpenAI 兼容 /chat/completions 客户端（SSE 流式 + 非流式）、提示词与回答档位
 │   ├── wordbook.rs         # SQLite 生词本 + CSV/Anki/TXT + 查询缓存/查词统计
 │   ├── settings.rs         # settings.json 读写、默认值、endpoint、数据目录解析
 │   ├── term.rs             # 标识符拆分、规范化、文本判定、朗读形式
 │   ├── capture.rs          # 取词：UIA 优先，回退模拟 Ctrl+C + 剪贴板还原
 │   ├── uia.rs              # Windows UI Automation 选区读取与清洗
-│   ├── tts.rs              # PowerShell + System.Speech 朗读与音频缓存
+│   ├── tts.rs              # 在线音色（百度/有道 MP3 + MCI）与 SAPI 朗读、WAV/MP3 缓存
 │   ├── theme.rs            # 深/浅色主题、跟随系统、字体与控件样式
 │   ├── i18n.rs             # 界面中英双语
 │   ├── hotkey.rs           # 热键解析、格式化、注册错误说明
@@ -452,8 +489,8 @@ cargo run --release --locked
 │   ├── autostart.rs        # HKCU Run 开机自启
 │   └── single_instance.rs  # 命名互斥量单实例与激活旧窗口
 ├── tests/                  # 集成测试（离线）
-├── docs/                   # 架构、提示词、UIA 调研、v0.2 路线图与分工记录；docs/images/ 为截图与演示 GIF
-├── .github/                # Issue 模板、CI 与 Release 工作流
+├── docs/                   # 架构、提示词、UIA 调研、v0.2 路线图、签名说明与分工记录；docs/images/ 为截图与演示 GIF
+├── .github/                # Issue 模板、CI 与 Release（安装包/可选签名）工作流
 ├── README.md / README.en.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
 └── Cargo.toml / Cargo.lock / .gitignore
 ```
@@ -462,7 +499,8 @@ cargo run --release --locked
 
 - `docs/ARCHITECTURE.md`：模块划分、数据流与设计记录（含托盘 `WM_TASKBARCREATED` 未实现的说明）。
 - `docs/PROMPT.md`：提示词与输出格式；`docs/uia-research.md`：UI Automation 取词调研；`docs/roadmap-v0.2.md`：v0.2 路线图与设计稿。
-- `CHANGELOG.md`：版本变更记录（当前为 0.2.0 条目，2026-12-20 已发布）；`docs/issues-from-dsh.md`：测试/审查中发现的问题与交接记录。
+- `docs/SIGNING.md`：NSIS 安装包、代码签名证书/Secrets 配置、发布流水线行为、SmartScreen 与安全注意。
+- `CHANGELOG.md`：版本变更记录（当前维护 `0.3.0 - 未发布` 与已发布的 `0.2.0`）；`docs/issues-from-dsh.md`：测试/审查中发现的问题与交接记录。
 
 ## 贡献
 
@@ -473,14 +511,14 @@ cargo run --release --locked
 
 ## 常见问题（FAQ）
 
-- **需要联网吗？** 查词 / 翻译需要访问你配置的 OpenAI 兼容接口（默认 DeepSeek）；生词本、设置、TTS、热键、取词全部本地完成。项目本身不收集遥测，也不会把数据发往第三方（只发给你的模型服务商）。
+- **需要联网吗？** 查词 / 翻译需要访问你配置的 OpenAI 兼容接口（默认 DeepSeek）；朗读默认 `auto` 会优先尝试百度/有道在线音色，也需要联网，失败或离线时回退到本机 SAPI（在设置里选 `sapi` 可强制离线）。生词本、设置、热键、取词、离线 SAPI 朗读全部本地完成。项目本身不收集遥测，也不会把数据发往第三方（取词文本只发给你的模型服务商；在线朗读时朗读文本会发给对应在线音色接口）。
 - **API Key 怎么填？会在哪？** 在「设置」页填写，保存在 `%APPDATA%\LexiCode\settings.json`；也可以用环境变量 `DEEPSEEK_API_KEY` 临时提供（保存设置时不会把它写入磁盘）。不要把自己的 Key 提交进仓库或贴到 Issue。
 - **支持哪些模型 / 中转？** 任何 OpenAI 兼容的 `/chat/completions` 接口：改 Base URL 和模型即可；DeepSeek 官方接口额外支持「思考模式」开关。协议细节与兼容性见「配置」一节。
 - **支持 macOS / Linux 吗？** 不支持。热键、UI Automation、模拟 `Ctrl+C`、SAPI 朗读、托盘、自启、单实例都依赖 Windows API。
-- **为什么打开时 Windows SmartScreen 会提示？** 目前没有代码签名和安装包，直接分发 exe；可在「更多信息 → 仍要运行」继续，或自行 `cargo build --release`。
+- **为什么打开时 Windows SmartScreen 会提示？** 发布流水线支持可选的代码签名，但当前仓库未配置签名证书，因此构建出的 exe 与安装包未签名（已发布的 `v0.2.0` zip 未签名；`v0.3.0` 的安装包待发布后同样为未签名产物，除非配置证书），首次运行会提示「未知发布者」；可点「更多信息 → 仍要运行」继续，或自行构建。证书、Secrets 配置与本地验证见 [docs/SIGNING.md](docs/SIGNING.md)。
 - **怎么收费？** 软件本身 MIT 免费；只有你调用模型接口时按服务商价格计费（简洁档 + 查询缓存能明显省 token）。
 - **数据在哪？怎么备份 / 迁移？** 默认 `%APPDATA%\LexiCode`（`settings.json`、`wordbook.db`、`audio/`）；可在设置页「数据目录」改路径或设 `LEXICODE_DATA_DIR`，保存时复制迁移、旧目录保留。
-- **怎么卸载？** 在设置页关闭开机自启、退出程序，然后删除 exe 与 `%APPDATA%\LexiCode` 即可。
+- **怎么卸载？** 使用安装包时，可在「设置 → 应用」卸载（或运行安装目录的 `Uninstall.exe`），卸载只删程序、快捷方式与卸载项并保留 `%APPDATA%\LexiCode`；便携版请在设置页关闭开机自启、退出程序后删除 exe；如不再需要数据，再手动删除 `%APPDATA%\LexiCode`（或自定义数据目录）。
 
 ## 支持这个项目
 

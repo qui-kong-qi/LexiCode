@@ -1,11 +1,18 @@
-# LexiCode 发布流水线：推送 v* tag 时构建 Windows release 并创建 GitHub Release。
-# 说明：
-# - 产物 zip 根目录包含 lexicode.exe、LICENSE、README.md，包名
-#   lexicode-v<version>-windows-x64.zip，另附同名 .sha256 校验文件。
-# - tag 版本号（v0.1.0 → 0.1.0）必须与 Cargo.toml 的 package version 一致，否则失败。
-# - 不读取任何 secrets、不调用真实 LLM。
-# - 打包逻辑已在本地用 target/release/lexicode.exe 实测；工作流本身尚未在
-#   GitHub Actions runner 上实跑，首次打 tag 后请核对 Release 附件。
+# LexiCode 发布流水线：推送 v* tag 时构建 Windows release、安装包与 GitHub Release。
+#
+# 产物：
+# - lexicode-v<version>-windows-x64.zip            便携版（lexicode.exe + LICENSE + README.md）
+# - lexicode-v<version>-windows-x64-setup.exe      NSIS 安装包（当前用户安装，写开始菜单/桌面快捷方式与卸载项）
+# - 每个产物的 .sha256 校验文件 + SHA256SUMS.txt
+#
+# 代码签名（仓库 Settings → Secrets and variables → Actions）：
+# - WINDOWS_SIGN_CERT_PFX_BASE64：代码签名证书（.pfx）的 Base64 文本
+# - WINDOWS_SIGN_CERT_PASSWORD：.pfx 的密码
+# 两者都存在时，流水线用 Windows SDK 的 signtool 给 exe 与安装包签名（SHA-256 + 时间戳）；
+# 未配置时仍然发布未签名产物，并在日志里给出 warning。详见 docs/SIGNING.md。
+#
+# tag 版本号（v0.3.0 → 0.3.0）必须与 Cargo.toml 的 package version 一致，否则失败。
+# 不调用真实 LLM；不读取用户数据。
 name: Release
 
 on:
@@ -39,11 +46,11 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Package release archive
+      - name: Resolve tag version
+        id: version
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-
           $tagVersion = "${{ github.ref_name }}".TrimStart("v")
           $match = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
           if (-not $match) {
@@ -55,21 +62,127 @@ jobs:
             Write-Error "tag v$tagVersion 与 Cargo.toml 版本 $manifestVersion 不一致"
             exit 1
           }
+          "version=$tagVersion" >> $env:GITHUB_OUTPUT
 
-          $zip = "lexicode-v$tagVersion-windows-x64.zip"
+      - name: Configure code signing (optional)
+        id: sign
+        shell: pwsh
+        env:
+          SIGN_CERT_B64: ${{ secrets.WINDOWS_SIGN_CERT_PFX_BASE64 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_CERT_B64)) {
+            Write-Host "::warning::未配置 WINDOWS_SIGN_CERT_PFX_BASE64 / WINDOWS_SIGN_CERT_PASSWORD，将发布未签名产物（SmartScreen 会提示未知发布者）。详见 docs/SIGNING.md。"
+            "enabled=false" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "lexicode-signing.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGN_CERT_B64))
+          "enabled=true" >> $env:GITHUB_OUTPUT
+          "cert_path=$certPath" >> $env:GITHUB_OUTPUT
+
+      - name: Sign release binary (optional)
+        if: steps.sign.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          SIGN_CERT_PATH: ${{ steps.sign.outputs.cert_path }}
+          SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+          SIGN_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $signtool) { Write-Error "找不到 signtool.exe（Windows SDK 未安装？）"; exit 1 }
+          $timestamp = if ($env:SIGN_TIMESTAMP_URL) { $env:SIGN_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          & $signtool sign /fd SHA256 /f $env:SIGN_CERT_PATH /p $env:SIGN_CERT_PASSWORD /tr $timestamp /td SHA256 "target\release\lexicode.exe"
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool 签名 lexicode.exe 失败（exit $LASTEXITCODE）"; exit 1 }
+          & $signtool verify /pa /v "target\release\lexicode.exe"
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool 校验 lexicode.exe 失败（exit $LASTEXITCODE）"; exit 1 }
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Get-Command makensis.exe -ErrorAction SilentlyContinue) { exit 0 }
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { Write-Error "安装 NSIS 失败"; exit 1 }
+
+      - name: Build installer and package portable archive
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # 便携版 zip
+          $zip = "lexicode-v$env:VERSION-windows-x64.zip"
           $stage = Join-Path $env:RUNNER_TEMP "lexicode-release"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "target\release\lexicode.exe" $stage
           Copy-Item "LICENSE", "README.md" $stage
-
           if (Test-Path $zip) { Remove-Item $zip -Force }
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
 
-          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path "$zip.sha256" -Value "$hash  $zip" -Encoding ascii -NoNewline
+          # NSIS 安装包
+          $setup = "lexicode-v$env:VERSION-windows-x64-setup.exe"
+          $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            $makensis = Get-ChildItem "C:\Program Files (x86)\NSIS\makensis.exe", "C:\Program Files\NSIS\makensis.exe" -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $makensis) { Write-Error "找不到 makensis.exe"; exit 1 }
+          & $makensis "/DVERSION=$env:VERSION" "/DOUTFILE=$setup" "installer\lexicode.nsi"
+          if ($LASTEXITCODE -ne 0) { Write-Error "makensis 构建安装包失败（exit $LASTEXITCODE）"; exit 1 }
+          if (-not (Test-Path $setup)) { Write-Error "安装包未生成：$setup"; exit 1 }
 
-          Write-Host "Archive: $zip ($((Get-Item $zip).Length) bytes)"
-          Write-Host "SHA256: $hash"
+          Write-Host "Portable archive: $zip ($((Get-Item $zip).Length) bytes)"
+          Write-Host "Installer: $setup ($((Get-Item $setup).Length) bytes)"
+
+      - name: Sign installer (optional)
+        if: steps.sign.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGN_CERT_PATH: ${{ steps.sign.outputs.cert_path }}
+          SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
+          SIGN_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $signtool) { Write-Error "找不到 signtool.exe"; exit 1 }
+          $setup = "lexicode-v$env:VERSION-windows-x64-setup.exe"
+          $timestamp = if ($env:SIGN_TIMESTAMP_URL) { $env:SIGN_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          & $signtool sign /fd SHA256 /f $env:SIGN_CERT_PATH /p $env:SIGN_CERT_PASSWORD /tr $timestamp /td SHA256 $setup
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool 签名安装包失败（exit $LASTEXITCODE）"; exit 1 }
+          & $signtool verify /pa /v $setup
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool 校验安装包失败（exit $LASTEXITCODE）"; exit 1 }
+
+      - name: Write checksums
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = @(
+            "lexicode-v$env:VERSION-windows-x64.zip",
+            "lexicode-v$env:VERSION-windows-x64-setup.exe"
+          )
+          $sums = @()
+          foreach ($file in $files) {
+            if (-not (Test-Path $file)) { Write-Error "缺少产物：$file"; exit 1 }
+            $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            Set-Content -Path "$file.sha256" -Value "$hash  $file" -Encoding ascii -NoNewline
+            $sums += "$hash  $file"
+            Write-Host "SHA256 $file = $hash"
+          }
+          Set-Content -Path "SHA256SUMS.txt" -Value ($sums -join "`n") -Encoding ascii
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -78,3 +191,6 @@ jobs:
           files: |
             lexicode-v*-windows-x64.zip
             lexicode-v*-windows-x64.zip.sha256
+            lexicode-v*-windows-x64-setup.exe
+            lexicode-v*-windows-x64-setup.exe.sha256
+            SHA256SUMS.txt

@@ -21,6 +21,7 @@ fn defaults_match_the_documented_configuration() {
     assert_eq!(settings.explain_language, "zh-CN");
     assert!(settings.data_dir.is_empty());
     assert!(settings.tts_cache);
+    assert_eq!(settings.tts_engine, "auto");
     assert!(settings.conflict_processes.is_empty());
     assert_eq!(settings.theme, "auto");
     assert_eq!(settings.ui_language, "zh-CN");
@@ -114,6 +115,7 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
         explain_language: "en-US".to_string(),
         data_dir: "C:\\LexiCodeData".to_string(),
         tts_cache: false,
+        tts_engine: "baidu".to_string(),
         conflict_processes: vec!["YoudaoDict.exe".to_string()],
         theme: "dark".to_string(),
         ui_language: "en-US".to_string(),
@@ -139,6 +141,7 @@ fn settings_json_roundtrips_and_tolerates_missing_or_unknown_fields() {
     assert_eq!(partial.explain_language, "zh-CN");
     assert!(partial.data_dir.is_empty());
     assert!(partial.tts_cache);
+    assert_eq!(partial.tts_engine, "auto");
     assert!(partial.conflict_processes.is_empty());
     assert_eq!(partial.theme, "auto");
     assert_eq!(partial.ui_language, "zh-CN");

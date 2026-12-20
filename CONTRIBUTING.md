@@ -2,14 +2,14 @@
 
 感谢你愿意改进 LexiCode！本文说明如何报告问题、提交代码以及本地开发约定。项目定位与使用说明见 [README.md](README.md)。
 
-- 项目当前版本为 `0.2.0`：v0.2 的改动已提交到 `main`；`v0.2.0` tag 已推送并发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256`），CI/Release 运行结果均为成功（2026-12-20，run 50580646101 / 50580631828）。本地记录（2026-12-20）`cargo test` 为 **157 passed = 117 单元 + 40 集成**，`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release --locked` 通过；release 产物 `target/release/lexicode.exe` 为 12,114,944 字节（2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`，VERSIONINFO 0.2.0）。真机验证（主题与界面语言切换、English 界面、简洁/详解与 usage、缓存命中、解释语言、TTS 音频缓存、数据目录迁移、热键冲突提示卡 + 白名单、UIA 取词、单实例）已通过。最新状态以 [README.md](README.md) 顶部的「项目状态」与「开发」章节为准。
+- 项目当前版本为 `0.3.0`（未发布）：`Cargo.toml` 为 `0.3.0`；v0.3 的改动尚未提交/推送，`v0.3.0` tag 尚未创建、GitHub Release 待发布；已发布的最新版本为 `v0.2.0`（`main` 为 `7e8f80f`，tag `v0.2.0`，Release 资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 成功）。本地记录（2026-12-20）：`cargo test` 为 **172 passed = 132 单元 + 40 集成**，`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release --locked` 通过；release 产物 `target/release/lexicode.exe` 为 12,187,648 字节（2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`，VERSIONINFO 0.3.0）；NSIS 安装包本地实测 `lexicode-v0.3.0-windows-x64-setup.exe` 为 4,086,729 字节（2026-12-20 13:54:07），静默安装/启动/卸载通过且 `%APPDATA%\LexiCode` 保留；真机验证（流式输出、在线 TTS 百度/有道与 SAPI 回退、朗读引擎下拉、停止朗读）已通过。最新状态以 [README.md](README.md) 顶部的「项目状态」与「开发」章节为准。
 - 参与本项目即表示你同意你的贡献以 [MIT License](LICENSE) 授权。
 
 ## 报告问题
 
 ### Bug 报告
 
-- 先搜索已有 Issue，确认不是重复问题；并先阅读 [README 的「已知限制」](README.md#已知限制)。例如：UI Automation 取词只读焦点元素及最多 6 层父元素的 TextPattern 选区、尚未在真实应用上逐一验证；`Ctrl+C` 回退只还原纯文本剪贴板；没有安装包/自动更新/代码签名；请求非流式；热键仅在程序运行时有效；托盘图标在 Explorer 重启后不会自动恢复；单实例在托盘消息失败时按窗口标题兜底；英文界面未覆盖后端错误与托盘菜单等，目前都是已知限制，不是新 Bug。v0.2 的路线图与设计见 [docs/roadmap-v0.2.md](docs/roadmap-v0.2.md)，已实现部分以 README 为准。
+- 先搜索已有 Issue，确认不是重复问题；并先阅读 [README 的「已知限制」](README.md#已知限制)。例如：流式生成中途出错只保留已生成内容且不写查询缓存；在线音色依赖百度/有道公开接口、失败回退 SAPI，`tts_cache = false` 时强制 SAPI；未配置签名证书时发布产物未签名（首次运行会触发 SmartScreen）；`v0.3.0` 尚未打 tag/发布、Release 流水线未在 GitHub runner 上实跑 v0.3.0；没有自动更新或 MSI；UI Automation 取词只读焦点元素及最多 6 层父元素的 TextPattern 选区、尚未在真实应用上逐一验证；`Ctrl+C` 回退只还原纯文本剪贴板；热键仅在程序运行时有效；托盘图标在 Explorer 重启后不会自动恢复；单实例在托盘消息失败时按窗口标题兜底；英文界面未覆盖后端错误与托盘菜单等，目前都是已知限制，不是新 Bug。v0.2 的路线图与设计见 [docs/roadmap-v0.2.md](docs/roadmap-v0.2.md)，安装包与代码签名见 [docs/SIGNING.md](docs/SIGNING.md)；已实现部分以 README 为准。
 - 使用 [Bug 报告模板](.github/ISSUE_TEMPLATE/bug_report.md) 提交，写清：
   - 复现步骤（越具体越好，附上词条示例；若与整句翻译、缓存、TTS 缓存、数据目录或热键冲突提示卡有关，请注明）
   - 期望行为与实际行为
@@ -35,7 +35,7 @@
 3. 补充或更新测试与文档：
    - 逻辑改动请在对应模块的 `#[cfg(test)]` 中补充测试；涉及库公开接口的回归用例可加到 `tests/`（只新增/调整测试文件，不要改 `src/` 去迁就测试）；
    - 用户可见行为、配置、命令变化请同步更新 README；变更请在同一 PR 中补充 CHANGELOG 的对应版本小节（未发布版本标题写 `## [x.y.z] - 未发布`，正式发布时改写日期；新增 / 变更 / 修复 / 已知限制）；
-   - 当前版本号以 `Cargo.toml` 为准（`0.2.0`）；不要自行改版本号或创建 tag，除非 PR 明确讨论发布流程。
+   - 当前版本号以 `Cargo.toml` 为准（`0.3.0`）；不要自行改版本号或创建 tag，除非 PR 明确讨论发布流程。
 4. 在本地运行检查（见下一节），确认通过；如有失败，请在 PR 中如实说明失败情况与原因。
 5. 提交 PR 时说明：改了什么、为什么改、如何验证（实际运行的命令与结果）、是否关联 Issue；界面或真机行为改动请附截图或说明验证条件。
 6. 等待维护者 review，可能需要根据意见修改。
@@ -56,7 +56,8 @@
 - Rust stable + MSVC 工具链（用 rustup 安装，需要 Visual Studio C++ Build Tools）
 - 无需单独安装 SQLite（`rusqlite` 使用 bundled SQLite）或 Node.js；普通构建与运行不需要 Python
 - 重新生成应用图标（`assets/make_icon.py`）需要 Python 3 + Pillow，且脚本使用 Windows 系统字体（仅面向 Windows）；不重新生成图标则不需要 Python
-- `build.rs` 会调用 Windows SDK 自带的 `rc.exe` 把 `assets/lexicode.ico` 与 VERSIONINFO 编译进 exe；找不到 `rc.exe` 或使用非 MSVC 工具链时只打印 `cargo:warning` 并跳过（exe 没有内嵌图标），不影响构建与运行。VERSIONINFO 的 `FILEVERSION` / `FileVersion` 由 `build.rs` 从 `CARGO_PKG_VERSION` 自动生成（当前 `0.2.0`），升级版本只需改 `Cargo.toml`
+- `build.rs` 会调用 Windows SDK 自带的 `rc.exe` 把 `assets/lexicode.ico` 与 VERSIONINFO 编译进 exe；找不到 `rc.exe` 或使用非 MSVC 工具链时只打印 `cargo:warning` 并跳过（exe 没有内嵌图标），不影响构建与运行。VERSIONINFO 的 `FILEVERSION` / `FileVersion` 由 `build.rs` 从 `CARGO_PKG_VERSION` 自动生成（当前 `0.3.0`），升级版本只需改 `Cargo.toml`
+- 构建 NSIS 安装包需要 NSIS（`makensis`，如 `winget install NSIS.NSIS`）；对发布产物做代码签名需要 Windows SDK 的 `signtool.exe` 与代码签名证书（可选）；两者仅影响安装包/签名，不影响普通构建与运行。详见 [docs/SIGNING.md](docs/SIGNING.md)
 - 编辑器建议启用 rustfmt 与 clippy
 
 常用命令（仓库根目录，PowerShell）：
@@ -71,20 +72,21 @@ cargo run --release
 - `cargo run`（debug）会显示控制台窗口，便于查看启动错误与 `eprintln!` 输出；`cargo run --release` 不显示控制台。
 - `cargo run --release -- --minimized` 可模拟开机自启的静默启动（主窗口隐藏、仅托盘图标）。
 - 首次构建需要下载并编译依赖，耗时较长。
-- 当前记录（2026-12-20 本地实测）已通过上述检查：`cargo test` 为 157 passed（117 单元 + 40 集成），`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo build --release --locked` 通过；release exe 为 12,114,944 字节、2026-12-20 12:13:20 构建。真机验证已通过：设置页滚动与数据目录行换行修复、真实整句翻译与布局、主题切换、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言切换、TTS 音频缓存、数据目录迁移、热键冲突提示卡 + 白名单、UIA/热键取词、单实例。CI 与 Release 结果请以 GitHub Actions / Releases 页面为准（文档不逐次记录历史提交的 CI 结果）；如果提交后的运行结果失败，请先排查并在 PR 中附上实际输出，不要通过删除测试、放宽 lint 或忽略错误来让检查"通过"。
+- 当前记录（2026-12-20 本地实测）已通过上述检查：`cargo test` 为 172 passed（132 单元 + 40 集成），`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings` 与 `cargo build --release --locked` 通过；release exe 为 12,187,648 字节、2026-12-20 13:47:52 构建（SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`）；NSIS 安装包 `lexicode-v0.3.0-windows-x64-setup.exe` 本地构建为 4,086,729 字节（2026-12-20 13:54:07），静默安装/启动/卸载通过且 `%APPDATA%\LexiCode` 保留。真机验证已通过：流式逐字输出（约 1.5s 时已显示半段内容、4.9s 完成）与中断保留部分内容、缓存命中、朗读引擎下拉切换并保存、在线 TTS（`auto` 短英文走有道 MP3、`baidu` 中文走百度 MP3）与停止朗读，以及 v0.2 的整句翻译/主题/界面语言/数据目录/热键冲突提示卡/白名单/UIA 取词/单实例等。CI 与 Release 结果请以 GitHub Actions / Releases 页面为准（文档不逐次记录历史提交的 CI 结果）；`v0.3.0` 尚未在 runner 上实跑发布；如果提交后的运行结果失败，请先排查并在 PR 中附上实际输出，不要通过删除测试、放宽 lint 或忽略错误来让检查"通过"。
 - 手工验证查词、整句翻译或朗读时，请用你自己的 API Key（不要发到 Issue/PR/聊天），优先把数据目录指到临时目录（`LEXICODE_DATA_DIR` 或设置页「更改目录…」）以免污染日常生词本；验证热键冲突提示卡时只把测试用进程加入白名单，**不要**把系统关键进程加进白名单。
 
 ### 持续集成与发布
 
 - **CI**（`.github/workflows/ci.yml`）：在 push 到 `main`、Pull Request 或手动触发时，于 `windows-latest` 上依次执行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`。历史提交与后续运行结果请以 GitHub Actions 页面为准，本地请先按上面的命令自测。CI 不读取任何 secrets，不调用真实 LLM。
-- **Release**（`.github/workflows/release.yml`）：推送 `v*` tag 时构建 Windows release，校验 tag 版本与 `Cargo.toml` 的 `package.version` 一致，生成 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与同名 `.sha256`，并创建 GitHub Release。`v0.2.0` tag 已推送、Release 已创建（资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 均成功）；涉及发布流程的改动请先与维护者确认。
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` tag 时在 `windows-latest` 上构建 release，校验 tag 版本与 `Cargo.toml` 的 `package.version` 一致；按需用 `signtool` 对 exe 与安装包签名（Secrets `WINDOWS_SIGN_CERT_PFX_BASE64`、`WINDOWS_SIGN_CERT_PASSWORD`；Variable `WINDOWS_SIGN_TIMESTAMP_URL`，默认 `http://timestamp.digicert.com`；未配置签名 Secrets 时输出 warning 并发布未签名产物）；安装 NSIS 后用 `installer/lexicode.nsi` 构建 `lexicode-v<version>-windows-x64-setup.exe`，同时生成便携版 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）、各 `.sha256` 与 `SHA256SUMS.txt`，并创建 GitHub Release。`v0.2.0` tag 已推送、Release 已创建（资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 均成功）；`v0.3.0` 的 tag 尚未创建、Release 待发布，本地已用 `makensis` 实测安装包（4,086,729 B），但**未在 GitHub runner 上实跑 v0.3.0 发布**，签名路径也未用真实证书验证。涉及发布流程的改动请先与维护者确认。
+- **安装包与签名**：`installer/lexicode.nsi`（NSIS Unicode，按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`，开始菜单/桌面快捷方式，写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode` 卸载项，卸载保留 `%APPDATA%\LexiCode`）由发布流水线用 `makensis` 构建；本地构建需先安装 NSIS，证书准备、Secrets 配置、签名/验证与 SmartScreen 说明见 [docs/SIGNING.md](docs/SIGNING.md)。不要提交 `.pfx`、证书密码或 Base64；签名相关改动请在 PR 中说明并请维护者验证。
 
 ## 测试要求
 
 - **测试必须离线**：`cargo test` 不得访问网络、不得调用真实 LLM、不得需要 API Key 或付费服务。
-- 当前本地基线为 **157 个用例**（117 个 `src/` 单元测试 + 40 个 `tests/` 集成测试）。集成测试分布：`term_integration.rs` 10、`wordbook_integration.rs` 12、`settings_integration.rs` 6、`regression_integration.rs` 6、`txt_integration.rs` 6。单元测试分布：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 13、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 13、`uia` 10、`wordbook` 17。其中 `tts` 的 `non_windows_speak_returns_a_chinese_error` 带 `#[cfg(not(windows))]`（源码静态 `#[test]` 共 118 个单元、加 40 个集成为 158 个；Windows 上实际运行 117 个单元 + 40 个集成 = 157 passed）；`uia` / `single_instance` 等也有 Windows 条件，非 Windows 目标的实际运行数以目标平台为准。新增或调整测试后请运行 `cargo test` 并在 PR 中附上实际结果。
+- 当前本地基线为 **172 个用例**（132 个 `src/` 单元测试 + 40 个 `tests/` 集成测试）。集成测试分布：`term_integration.rs` 10、`wordbook_integration.rs` 12、`settings_integration.rs` 6、`regression_integration.rs` 6、`txt_integration.rs` 6。单元测试分布：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 17、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 24、`uia` 10、`wordbook` 17。其中 `tts` 的 `non_windows_speak_returns_a_chinese_error` 带 `#[cfg(not(windows))]`（源码静态 `#[test]` 共 133 个单元、加 40 个集成为 173 个；Windows 上实际运行 132 个单元 + 40 个集成 = 172 passed）；`uia` / `single_instance` 等也有 Windows 条件，非 Windows 目标的实际运行数以目标平台为准。新增或调整测试后请运行 `cargo test` 并在 PR 中附上实际结果。
 - 需要数据库的测试使用内存库 `Wordbook::open_in_memory()`；需要文件的测试使用系统临时目录，并在结束时清理；音频缓存、数据目录相关测试只操作临时目录，不要指向真实 `%APPDATA%` 或用户数据目录。
-- 与网络/LLM 相关的逻辑请拆出可单测的纯函数（例如提示词构造、错误解析、`effective_max_tokens`、`language_instruction`、查询缓存 key、`looks_like_text` 等），用模拟数据测试；不要用真实 Key 写集成测试，不要在测试里发真实请求。
+- 与网络/LLM/TTS 相关的逻辑请拆出可单测的纯函数（例如提示词构造、错误解析、`effective_max_tokens`、`language_instruction`、查询缓存 key、`looks_like_text`、SSE 行解析、`TtsEngine::parse`、在线候选顺序与 MP3 缓存 key 等），用模拟数据测试；不要用真实 Key 写集成测试，不要在测试里发真实请求或访问在线 TTS 接口。
 - 涉及热键、UI Automation、剪贴板、系统托盘、单实例、开机自启动、TTS/音频缓存、热键冲突白名单、窗口置顶/固定大小等系统能力的测试，不应依赖真实桌面操作、真实选区、托盘状态、发声设备或真实进程结束，无法稳定自动化时请改为测试纯函数或纯数据部分（例如热键解析、取词判定 `capture::decide`、UIA 选区清洗 `uia::sanitize_selection`、自启动命令构造、互斥量命名、冲突白名单规范化、TTS 缓存 key 与文件筛选、主题解析等）；不要在测试中真实修改用户的注册表 `Run` 项、结束白名单进程、写入 `%APPDATA%` 配置或播放声音。
 - 不提交测试产生的临时文件（如 `target/` 下的测试日志/截图）。
 
@@ -105,7 +107,7 @@ cargo run --release
 
 | 前缀 | 用途 | 示例 |
 | --- | --- | --- |
-| `feat:` | 新功能 | `feat(tts): 支持 Edge TTS 朗读` |
+| `feat:` | 新功能 | `feat(tts): 支持百度/有道在线音色` |
 | `fix:` | 修复缺陷 | `fix(lookup): 修复热键取词后状态未刷新` |
 | `docs:` | 文档变更 | `docs: 补充配置说明` |
 | `test:` | 测试相关 | `test: 补充标识符拆分用例` |
@@ -120,15 +122,16 @@ cargo run --release
 - 任何 API Key、Token、Cookie、`settings.json` 内容
 - `wordbook.db` / `*.db` / `*.db-wal` / `*.db-shm`（用户生词本、查询缓存与查词统计）
 - `target/` 构建产物、`*.pdb`、`*.rs.bk`、`audio/` 朗读缓存、`.lexicode/` 回退数据目录、默认导出文件 `lexicode-wordbook.csv`、`lexicode-anki.txt`、`lexicode-wordbook.txt`
+- 本地发布产物：`lexicode-v*-windows-x64.zip*`、`lexicode-v*-windows-x64-setup.exe*`、`SHA256SUMS.txt`、`.pfx` 代码签名证书
 - 含真实用户路径、私人文本、剪贴板原文或未脱敏截图内容的日志
 
-这些文件通常位于 `%APPDATA%\LexiCode\` 或用户通过「数据目录」/`LEXICODE_DATA_DIR` 指定的目录（仓库目录之外）；即便如此，也请不要把副本放进仓库或附在 Issue/PR 中。`.gitignore` 已忽略仓库根目录的 `settings.json`、`*.db`、`*.db-wal`、`*.db-shm`、`/.lexicode/`、`/audio/` 与默认导出文件，但不要用 `git add -f` 强行加入；提交前请用 `git status` 检查暂存内容。`settings.json` 以明文保存 API Key，一旦误提交请立即轮换 Key，并在 PR 中说明。若你的数据目录在仓库之外，仍请确认没有把该目录或其日志/截图提交进去。
+这些文件通常位于 `%APPDATA%\LexiCode\` 或用户通过「数据目录」/`LEXICODE_DATA_DIR` 指定的目录（仓库目录之外）；即便如此，也请不要把副本放进仓库或附在 Issue/PR 中。`.gitignore` 已忽略仓库根目录的 `settings.json`、`*.db`、`*.db-wal`、`*.db-shm`、`/.lexicode/`、`/audio/`、默认导出文件与本地发布产物（zip / setup.exe / `.sha256` / `SHA256SUMS.txt`），但不要用 `git add -f` 强行加入；提交前请用 `git status` 检查暂存内容。`settings.json` 以明文保存 API Key，一旦误提交请立即轮换 Key，并在 PR 中说明。若你的数据目录在仓库之外，仍请确认没有把该目录或其日志/截图提交进去。
 
 ## 文档贡献
 
-- README 面向使用者，保持"行为以源码为准"；不要写未实现的功能，已知限制要如实保留；版本、测试数与 release 产物以最近一次本地记录为准并注明日期，不要写成"已发布"。
-- `CHANGELOG.md` 当前维护 `[0.2.0]` 小节（Keep a Changelog 风格：新增 / 变更 / 修复 / 已知限制）；未发布版本标题写 `- 未发布`，正式发布时才写日期；不要编造版本号或 Git 标签，未实现的功能不要写进"新增"；`0.1.0` 从未发布，不要再恢复旧条目。
-- 仓库已推送至 GitHub（`main` 当前为 `f300ffd`），文档中的仓库地址、CI 与 Release 状态要如实描述；不要把"已配置工作流"写成"CI 已通过"或"已发布 Release"；v0.2 尚未推送时，不要声称 CI 已针对它通过。
+- README 面向使用者，保持"行为以源码为准"；不要写未实现的功能，已知限制要如实保留；版本、测试数与 release 产物以最近一次本地记录为准并注明日期，不要写成"已发布"（已发布的 `v0.2.0` 可如实写明）。
+- `CHANGELOG.md` 当前维护 `[0.3.0] - 未发布` 与 `[0.2.0]` 小节（Keep a Changelog 风格：新增 / 变更 / 修复 / 已知限制）；未发布版本标题写 `## [x.y.z] - 未发布`，正式发布时才写日期；不要编造版本号或 Git 标签，未实现的功能不要写进"新增"；`0.1.0` 从未发布，不要再恢复旧条目。
+- 仓库已推送至 GitHub（`main` 当前为 `7e8f80f`，即 v0.2.0 发布提交）；`v0.2.0` 已打 tag 并发布 Release，CI/Release runner 已成功；v0.3 的改动尚未提交/推送，`v0.3.0` tag 尚未创建、Release 待发布，不要写「v0.3.0 已发布」或「CI 已针对 v0.3.0 通过」；安装包本地实测与签名未验证状态应如实描述（见 [docs/SIGNING.md](docs/SIGNING.md)）。
 - 文档中使用仓库相对路径与 `%APPDATA%` 等环境变量，不要写个人机器的绝对路径。
 - 示例中不得出现真实 API Key；请使用 `sk-your-api-key-here` 之类的占位符。
 - 改动 `docs/` 下的设计或调研文档前，请先开 Issue 确认范围；`docs/分工详情单.md` 是协作记录，通常由维护者统一登记。

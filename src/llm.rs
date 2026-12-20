@@ -5,6 +5,7 @@ use crate::term::{normalize_term, split_identifier};
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 /// 提示词/缓存格式版本：改了系统提示词、输出结构或缓存 key 组成时递增，
@@ -134,6 +135,48 @@ pub fn explain_text(settings: &Settings, raw_text: &str) -> Result<Explanation> 
     explain_request(settings, &text, ExplainMode::Text, settings.answer_style)
 }
 
+/// 流式解释一个单词/标识符（SSE）：模型每返回一段增量就调用一次 `on_delta`。
+///
+/// 返回的 [`Explanation::markdown`] 是拼接后的完整结果，与 [`explain`] 结构一致；
+/// 中途失败时返回错误，调用方可用已收到的增量保留部分内容。
+pub fn explain_stream<F: FnMut(&str) + Send>(
+    settings: &Settings,
+    raw_term: &str,
+    style: AnswerStyle,
+    on_delta: F,
+) -> Result<Explanation> {
+    let term = normalize_term(raw_term);
+    if term.is_empty() {
+        bail!("没有可查询的词条");
+    }
+    if term.chars().count() > 200 {
+        bail!("词条太长（上限 200 字符），请只选一个单词或标识符");
+    }
+    explain_request_stream(settings, &term, ExplainMode::Term, style, on_delta)
+}
+
+/// 流式翻译/解释整句文本（SSE，见 [`explain_text`]）。
+pub fn explain_text_stream<F: FnMut(&str) + Send>(
+    settings: &Settings,
+    raw_text: &str,
+    on_delta: F,
+) -> Result<Explanation> {
+    let text = raw_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        bail!("没有可翻译的文本");
+    }
+    if text.chars().count() > 4000 {
+        bail!("文本太长（上限 4000 字符），请缩短后重试");
+    }
+    explain_request_stream(
+        settings,
+        &text,
+        ExplainMode::Text,
+        settings.answer_style,
+        on_delta,
+    )
+}
+
 /// 实际发给接口的 `max_tokens`：简洁档最多 600；文本翻译与详解档用设置值。
 fn effective_max_tokens(settings: &Settings, mode: ExplainMode, style: AnswerStyle) -> u32 {
     match (mode, style) {
@@ -166,24 +209,7 @@ fn explain_request(
 ) -> Result<Explanation> {
     validate(settings)?;
 
-    let system_base = match (mode, style) {
-        (ExplainMode::Term, AnswerStyle::Compact) => SYSTEM_PROMPT_COMPACT,
-        (ExplainMode::Term, AnswerStyle::Detailed) => SYSTEM_PROMPT_DETAILED,
-        (ExplainMode::Text, _) => SYSTEM_PROMPT_TEXT,
-    };
-    let system = format!(
-        "{system_base}\n\n{}",
-        language_instruction(&settings.explain_language)
-    );
-    let user = match mode {
-        ExplainMode::Term => build_user_prompt(content, style, &settings.explain_language),
-        ExplainMode::Text => build_text_prompt(content),
-    };
-    let messages = json!([
-        { "role": "system", "content": system },
-        { "role": "user", "content": user },
-    ]);
-    let max_tokens = effective_max_tokens(settings, mode, style);
+    let (messages, max_tokens) = build_messages(settings, content, mode, style);
     let value = request(settings, messages, max_tokens)?;
 
     let content = value["choices"][0]["message"]["content"]
@@ -204,8 +230,39 @@ fn explain_request(
         .to_string();
     let usage = parse_usage(&value);
 
-    // 内容非空但被 max_tokens 截断时不报错，但要在末尾提醒一句，否则用户只会看到
-    // 一段写到一半的解释。
+    Ok(finish_explanation(content, finish_reason, usage))
+}
+
+/// 组装 `messages` 与 `max_tokens`（非流式与流式共用）。
+fn build_messages(
+    settings: &Settings,
+    content: &str,
+    mode: ExplainMode,
+    style: AnswerStyle,
+) -> (Value, u32) {
+    let system_base = match (mode, style) {
+        (ExplainMode::Term, AnswerStyle::Compact) => SYSTEM_PROMPT_COMPACT,
+        (ExplainMode::Term, AnswerStyle::Detailed) => SYSTEM_PROMPT_DETAILED,
+        (ExplainMode::Text, _) => SYSTEM_PROMPT_TEXT,
+    };
+    let system = format!(
+        "{system_base}\n\n{}",
+        language_instruction(&settings.explain_language)
+    );
+    let user = match mode {
+        ExplainMode::Term => build_user_prompt(content, style, &settings.explain_language),
+        ExplainMode::Text => build_text_prompt(content),
+    };
+    let messages = json!([
+        { "role": "system", "content": system },
+        { "role": "user", "content": user },
+    ]);
+    let max_tokens = effective_max_tokens(settings, mode, style);
+    (messages, max_tokens)
+}
+
+/// 统一收尾：被 `max_tokens` 截断时在末尾追加提醒，避免用户只看到半截解释。
+fn finish_explanation(content: &str, finish_reason: String, usage: Option<Usage>) -> Explanation {
     let markdown = if finish_reason == "length" {
         format!(
             "{content}\n\n⚠️ 输出达到 max_tokens 上限，可能被截断：把设置里的 max_tokens 调大后点「重新解释」，或切换到「详解」。"
@@ -213,12 +270,146 @@ fn explain_request(
     } else {
         content.to_string()
     };
-
-    Ok(Explanation {
+    Explanation {
         markdown,
         finish_reason,
         usage,
-    })
+    }
+}
+
+/// 一条 SSE 数据解析后的增量；`content` 可能为空（例如只带 `usage` 的收尾块）。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StreamChunk {
+    content: Option<String>,
+    finish_reason: Option<String>,
+    usage: Option<Usage>,
+    error: Option<String>,
+    done: bool,
+}
+
+/// 解析一行 SSE 文本；非 `data:` 行、空行或非法 JSON 返回 `None`（容忍注释行/保活行）。
+fn parse_sse_line(line: &str) -> Option<StreamChunk> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let data = line.strip_prefix("data:")?.trim();
+    if data.is_empty() {
+        return None;
+    }
+    if data == "[DONE]" {
+        return Some(StreamChunk {
+            done: true,
+            ..StreamChunk::default()
+        });
+    }
+    let value: Value = serde_json::from_str(data).ok()?;
+    let mut chunk = StreamChunk {
+        usage: parse_usage(&value),
+        ..StreamChunk::default()
+    };
+    if let Some(error) = value["error"]["message"]
+        .as_str()
+        .or_else(|| value["error"].as_str())
+    {
+        chunk.error = Some(error.to_string());
+        return Some(chunk);
+    }
+    let choice = &value["choices"][0];
+    let content = choice["delta"]["content"]
+        .as_str()
+        .or_else(|| choice["message"]["content"].as_str());
+    if let Some(content) = content {
+        if !content.is_empty() {
+            chunk.content = Some(content.to_string());
+        }
+    }
+    if let Some(reason) = choice["finish_reason"].as_str() {
+        if !reason.is_empty() {
+            chunk.finish_reason = Some(reason.to_string());
+        }
+    }
+    Some(chunk)
+}
+
+/// 流式请求：逐行读取 SSE，累积增量并回调 `on_delta`。
+fn explain_request_stream<F: FnMut(&str) + Send>(
+    settings: &Settings,
+    content: &str,
+    mode: ExplainMode,
+    style: AnswerStyle,
+    mut on_delta: F,
+) -> Result<Explanation> {
+    validate(settings)?;
+    let (messages, max_tokens) = build_messages(settings, content, mode, style);
+    let client = build_client()?;
+    let mut payload = build_stream_payload(settings, &messages, max_tokens);
+    let response = stream_request(&client, settings, &mut payload)?;
+
+    let mut markdown = String::new();
+    let mut finish_reason = String::new();
+    let mut usage: Option<Usage> = None;
+    let reader = BufReader::new(response);
+    for line in reader.lines() {
+        let line = line.map_err(|e| anyhow!("读取流式响应失败：{e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // 个别兼容网关会忽略 stream 标志、直接返回完整 JSON，这里也兼容。
+        if trimmed.starts_with('{') {
+            if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+                if let Some(message) = value["error"]["message"]
+                    .as_str()
+                    .or_else(|| value["error"].as_str())
+                {
+                    bail!("模型返回错误：{}", truncate(message, 300));
+                }
+                let text = value["choices"][0]["message"]["content"]
+                    .as_str()
+                    .unwrap_or_default();
+                if !text.is_empty() {
+                    markdown.push_str(text);
+                    on_delta(text);
+                }
+                if let Some(reason) = value["choices"][0]["finish_reason"].as_str() {
+                    finish_reason = reason.to_string();
+                }
+                if let Some(parsed) = parse_usage(&value) {
+                    usage = Some(parsed);
+                }
+                continue;
+            }
+        }
+        let Some(chunk) = parse_sse_line(&line) else {
+            continue;
+        };
+        if let Some(error) = chunk.error {
+            bail!("模型返回错误：{}", truncate(&error, 300));
+        }
+        if chunk.done {
+            break;
+        }
+        if let Some(delta) = chunk.content {
+            markdown.push_str(&delta);
+            on_delta(&delta);
+        }
+        if let Some(reason) = chunk.finish_reason {
+            finish_reason = reason;
+        }
+        if let Some(parsed) = chunk.usage {
+            usage = Some(parsed);
+        }
+    }
+
+    let content = markdown.trim();
+    if content.is_empty() {
+        if !finish_reason.is_empty() {
+            bail!("模型没有返回解释（finish_reason = {finish_reason}），可以尝试调大 max_tokens");
+        }
+        bail!("模型返回了空内容，请稍后重试");
+    }
+    if finish_reason.is_empty() {
+        finish_reason = "stop".to_string();
+    }
+    Ok(finish_explanation(content, finish_reason, usage))
 }
 
 /// 解析响应里的 `usage`；老网关/缺字段时返回 `None`（不把成功响应当失败）。
@@ -291,12 +482,16 @@ fn build_payload(settings: &Settings, messages: &Value, max_tokens: u32) -> Valu
     payload
 }
 
+/// 流式请求的 payload：在普通 payload 上加 `stream: true` 并要求返回 usage。
+fn build_stream_payload(settings: &Settings, messages: &Value, max_tokens: u32) -> Value {
+    let mut payload = build_payload(settings, messages, max_tokens);
+    payload["stream"] = json!(true);
+    payload["stream_options"] = json!({ "include_usage": true });
+    payload
+}
+
 fn request(settings: &Settings, messages: Value, max_tokens: u32) -> Result<Value> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| anyhow!("无法创建 HTTP 客户端：{e}"))?;
+    let client = build_client()?;
 
     let payload = build_payload(settings, &messages, max_tokens);
     let (status, body) = post(&client, settings, &payload)?;
@@ -326,12 +521,31 @@ fn request(settings: &Settings, messages: Value, max_tokens: u32) -> Result<Valu
     serde_json::from_str(&body).map_err(|e| anyhow!("接口返回的不是合法 JSON：{e}"))
 }
 
-fn post(
+fn build_client() -> Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| anyhow!("无法创建 HTTP 客户端：{e}"))
+}
+
+fn map_send_error(e: reqwest::Error, settings: &Settings) -> anyhow::Error {
+    if e.is_timeout() {
+        anyhow!("请求超时（120 秒），请检查网络或稍后重试")
+    } else if e.is_connect() {
+        anyhow!("无法连接到 {}：{e}", settings.endpoint())
+    } else {
+        anyhow!("请求失败：{e}")
+    }
+}
+
+/// 发一次 POST 并返回原始响应（流式/非流式共用）。
+fn send_post(
     client: &reqwest::blocking::Client,
     settings: &Settings,
     payload: &Value,
-) -> Result<(reqwest::StatusCode, String)> {
-    let response = client
+) -> Result<reqwest::blocking::Response> {
+    client
         .post(settings.endpoint())
         .header(
             reqwest::header::AUTHORIZATION,
@@ -340,19 +554,62 @@ fn post(
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .json(payload)
         .send()
-        .map_err(|e| {
-            if e.is_timeout() {
-                anyhow!("请求超时（120 秒），请检查网络或稍后重试")
-            } else if e.is_connect() {
-                anyhow!("无法连接到 {}：{e}", settings.endpoint())
-            } else {
-                anyhow!("请求失败：{e}")
-            }
-        })?;
+        .map_err(|e| map_send_error(e, settings))
+}
+
+fn post(
+    client: &reqwest::blocking::Client,
+    settings: &Settings,
+    payload: &Value,
+) -> Result<(reqwest::StatusCode, String)> {
+    let response = send_post(client, settings, payload)?;
 
     let status = response.status();
     let body = response.text().unwrap_or_default();
     Ok((status, body))
+}
+
+/// 发起流式请求；对不认 `thinking` / `stream_options` 的兼容网关自动去掉字段重试一次。
+fn stream_request(
+    client: &reqwest::blocking::Client,
+    settings: &Settings,
+    payload: &mut Value,
+) -> Result<reqwest::blocking::Response> {
+    for attempt in 0..4 {
+        let response = send_post(client, settings, payload)?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let body = response.text().unwrap_or_default();
+        let lower = body.to_ascii_lowercase();
+        let mut changed = false;
+        if matches!(status.as_u16(), 400 | 422) {
+            if lower.contains("thinking") && payload.get("thinking").is_some() {
+                if let Some(object) = payload.as_object_mut() {
+                    object.remove("thinking");
+                }
+                changed = true;
+            }
+            if !changed
+                && (lower.contains("stream_options") || lower.contains("stream options"))
+                && payload.get("stream_options").is_some()
+            {
+                if let Some(object) = payload.as_object_mut() {
+                    object.remove("stream_options");
+                }
+                changed = true;
+            }
+        }
+        if changed && attempt < 3 {
+            continue;
+        }
+        bail!(
+            "接口返回 {status}：{}",
+            extract_error_message(&body).unwrap_or_else(|| truncate(&body, 300))
+        );
+    }
+    unreachable!("stream_request loop always returns or bails")
 }
 
 fn build_user_prompt(term: &str, style: AnswerStyle, language: &str) -> String {
@@ -552,5 +809,61 @@ mod tests {
         let settings = Settings::default();
         let err = explain_text(&settings, "   ").unwrap_err().to_string();
         assert!(err.contains("没有可翻译的文本"), "err = {err}");
+    }
+
+    #[test]
+    fn parse_sse_line_handles_content_finish_usage_and_done() {
+        let chunk = parse_sse_line("data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}")
+            .expect("content chunk");
+        assert_eq!(chunk.content.as_deref(), Some("你好"));
+        assert!(!chunk.done);
+
+        let chunk =
+            parse_sse_line("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}")
+                .expect("finish chunk");
+        assert_eq!(chunk.finish_reason.as_deref(), Some("stop"));
+        assert!(chunk.content.is_none());
+
+        let chunk = parse_sse_line(
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}",
+        )
+        .expect("usage chunk");
+        assert_eq!(chunk.usage.unwrap().total_tokens, 15);
+
+        assert!(parse_sse_line("data: [DONE]").unwrap().done);
+        assert!(parse_sse_line(": keep-alive").is_none());
+        assert!(parse_sse_line("event: message").is_none());
+        assert!(parse_sse_line("data: not-json").is_none());
+    }
+
+    #[test]
+    fn parse_sse_line_surfaces_gateway_errors() {
+        let chunk = parse_sse_line("data: {\"error\":{\"message\":\"rate limited\"}}")
+            .expect("error chunk");
+        assert_eq!(chunk.error.as_deref(), Some("rate limited"));
+    }
+
+    #[test]
+    fn stream_payload_requests_sse_with_usage() {
+        let settings = Settings::default();
+        let (messages, max_tokens) =
+            build_messages(&settings, "borrow", ExplainMode::Term, AnswerStyle::Compact);
+        let payload = build_stream_payload(&settings, &messages, max_tokens);
+        assert_eq!(payload["stream"], true);
+        assert_eq!(payload["stream_options"]["include_usage"], true);
+        assert_eq!(payload["max_tokens"], 600);
+    }
+
+    #[test]
+    fn streaming_helpers_report_missing_key_without_network_call() {
+        let settings = Settings::default();
+        let err = explain_stream(&settings, "borrow", AnswerStyle::Compact, |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("API Key"), "err = {err}");
+        let err = explain_text_stream(&settings, "hello world", |_| {})
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("API Key"), "err = {err}");
     }
 }

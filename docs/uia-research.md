@@ -6,7 +6,7 @@
 >
 > 日期：2026-12-19　｜　任务：B8 / task-3
 >
-> 快照说明：本文基于 2026-12-19 21:15 的 0.1 基线撰写；此后 A-续1/2/4/5/6/7、C-续2/3 等已完成（剪贴板还原、无选区区分、修饰键等待、热键可配置等），文中「现状」与部分 P1 风险已过时。v0.2 已于 2026-12-20 实现 UIA-first 取词（`src/uia.rs` + `src/capture.rs` 的 UIA 优先 / 500ms 预算 / Ctrl+C 回退），最新状态见 §0.2、§3.5 与 docs/ARCHITECTURE.md；§1–§3.4 保留为 0.1 调研快照，不再逐条改写。lead 12:14 E2E 已通过 UIA/热键取词 + 剪贴板恢复；逐应用矩阵未逐项回填。
+> 快照说明：本文基于 2026-12-19 21:15 的 0.1 基线撰写；此后 A-续1/2/4/5/6/7、C-续2/3 等已完成（剪贴板还原、无选区区分、修饰键等待、热键可配置等），文中「现状」与部分 P1 风险已过时。v0.2 已于 2026-12-20 实现 UIA-first 取词（`src/uia.rs` + `src/capture.rs` 的 UIA 优先 / 500ms 预算 / Ctrl+C 回退），最新状态见 §0.2、§3.5 与 docs/ARCHITECTURE.md；v0.3（2026-12-20 13:5x）的流式输出、在线 TTS 与安装包不改变 UIA 取词实现（`src/uia.rs` 仍 10 个单测、`src/capture.rs` 仍 13 个单测；全仓 172 passed = 132 单元 + 40 集成）；§1–§3.4 保留为 0.1 调研快照，不再逐条改写。lead 12:14 E2E 已通过 UIA/热键取词 + 剪贴板恢复；逐应用矩阵未逐项回填。
 
 ## 0. 结论摘要
 
@@ -18,13 +18,14 @@
 
 ### 0.2 v0.2 落地状态（2026-12-20）
 
-> 以下按 2026-12-20 12:06 源码与 lead 11:59/12:14 的测试与 E2E 结果整理；本节取代 §0 中「0.1 继续以 Ctrl+C 为主」「P1/P2 尚未做」等阶段性判断。
+> 以下按 2026-12-20 12:06 源码与 lead 11:59/12:14 的测试与 E2E 结果整理（v0.3 状态见本节末尾说明）；本节取代 §0 中「0.1 继续以 Ctrl+C 为主」「P1/P2 尚未做」等阶段性判断。
 
 - **UIA 优先**：`src/capture.rs:184` 的 `copy_selection(timeout)` 先调用 `probe_with_budget(uia_budget, uia::selection_text)`（`UIA_PROBE_TIMEOUT = 500ms`，`uia_budget = timeout.min(500ms)`，进程级 `UIA_PROBE_IN_FLIGHT` 防重入；`src/capture.rs:93–150、184–197`）。UIA 取到非空清洗结果即返回选区文本，不触碰剪贴板。
 - **Ctrl+C 回退**：UIA 未取到（无 TextPattern、空选区、权限不足、超时或已有探测在途）时，`src/capture.rs:199` 的 `copy_selection_via_ctrl_c(timeout)` 执行原有链路：等待修饰键松开 → `SendInput` Ctrl+C → 轮询剪贴板序列号 → 读剪贴板 → 按 `decide` 判定选区/旧剪贴板；无选区时沿用旧剪贴板并在状态栏区分提示，有选区时尽量还原原纯文本剪贴板。
 - **UIA 读取与清洗**：`src/uia.rs`（约 308 行）用 COM（MTA）取焦点元素并向上最多 6 层祖先，取 `IUIAutomationTextPattern` 的 `GetSelection` 首个 range 后 `GetText(-1)`；文本经 `sanitize_selection`（`src/uia.rs:35`）限制 ≤2000 字符、≤2 行，拒绝含非空白控制字符的结果并折叠空白；取不到/为空返回 `None`；非 Windows 返回 `None`。
-- **测试**：`src/uia.rs` 10 个单测、`src/capture.rs` 13 个单测；总计 157 passed = 117 单元（Windows）+ 40 集成（lead 11:59 实测、12:14 复核）。
+- **测试**：`src/uia.rs` 10 个单测、`src/capture.rs` 13 个单测；总计 172 passed = 132 单元（Windows）+ 40 集成（lead 13:5x 实测；v0.3 新增测试集中在 llm 流式与 tts 在线音色，未改动 UIA 测试）。
 - **仍未完成/待验证**：逐应用 UIA 兼容矩阵（VS Code、记事本、浏览器/Electron、Office、终端、提权窗口等）与边界用例未逐项回填（12:14 E2E 已通过 UIA/热键取词 + 剪贴板恢复）；无 IUIAutomation2 超时、只取首个 range、来源不区分 UIA/Ctrl+C、无逐进程能力缓存等限制见 `docs/ARCHITECTURE.md` §9.2/§9.3。
+- **v0.3 范围说明（2026-12-20 13:5x）**：流式输出、在线 TTS 与安装包未改动 `src/uia.rs` / `src/capture.rs` 的取词逻辑；`src/uia.rs` 307 行、`src/capture.rs` 582 行（行号与本篇 §0.2/§3.5 基本一致）；UIA 逐应用矩阵仍未逐项回填。
 
 ## 1. 现状：0.1 的取词链路
 
@@ -267,7 +268,7 @@
 
 ### 3.5 v0.2 落地对照（目标管道 → 当前实现）
 
-> 本节把 §3.1–§3.4 的设计与 v0.2 实际代码对齐；历史调研内容仍以 §1–§3.4 为准。实现细节与限制见 `docs/ARCHITECTURE.md` §4.6、§9.3。
+> 本节把 §3.1–§3.4 的设计与 v0.2 实际代码对齐；历史调研内容仍以 §1–§3.4 为准。实现细节与限制见 `docs/ARCHITECTURE.md` §4.5、§9.3。v0.3 未改动 UIA 取词实现，测试总数更新为 172 passed = 132 单元（Windows）+ 40 集成。
 
 | 目标管道环节（调研） | v0.2 实际实现 | 与调研的差异 / 待办 |
 | --- | --- | --- |

@@ -101,6 +101,8 @@ pub struct Settings {
     pub data_dir: String,
     /// TTS 音频缓存开关（C-续7 P1）；关闭后每次都用 PowerShell 即时朗读。
     pub tts_cache: bool,
+    /// TTS 引擎：`auto`（默认）/ `baidu` / `youdao` / `sapi`；非法值回退 `auto`。
+    pub tts_engine: String,
     /// 热键被占用时可关闭的进程白名单（C-续4，默认空 = 绝不结束任何进程）。
     pub conflict_processes: Vec<String>,
     /// 界面主题（C-续1）：`auto` / `light` / `dark`；非法值回退 `auto`。
@@ -127,6 +129,7 @@ impl Default for Settings {
             explain_language: DEFAULT_EXPLAIN_LANGUAGE.to_string(),
             data_dir: String::new(),
             tts_cache: true,
+            tts_engine: "auto".to_string(),
             conflict_processes: Vec::new(),
             theme: "auto".to_string(),
             ui_language: "zh-CN".to_string(),
@@ -175,6 +178,11 @@ impl Settings {
             .to_string();
         settings.ui_language = crate::i18n::Lang::parse(settings.ui_language.trim())
             .unwrap_or(crate::i18n::Lang::ZhCn)
+            .as_str()
+            .to_string();
+
+        // TTS 引擎：非法值回退自动（在线优先、失败回退 SAPI）。
+        settings.tts_engine = crate::tts::TtsEngine::parse(settings.tts_engine.trim())
             .as_str()
             .to_string();
 
@@ -360,6 +368,7 @@ mod tests {
         assert_eq!(on_disk.explain_language, "zh-CN");
         assert!(on_disk.data_dir.is_empty());
         assert!(on_disk.tts_cache);
+        assert_eq!(on_disk.tts_engine, "auto");
         assert!(on_disk.conflict_processes.is_empty());
     }
 
@@ -421,6 +430,7 @@ mod tests {
         assert_eq!(old.answer_style, AnswerStyle::Compact);
         assert_eq!(old.explain_language, "zh-CN");
         assert!(old.tts_cache);
+        assert_eq!(old.tts_engine, "auto");
         assert!(old.conflict_processes.is_empty());
         assert_eq!(old.theme, "auto");
         assert_eq!(old.ui_language, "zh-CN");

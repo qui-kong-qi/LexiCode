@@ -6,6 +6,11 @@
 /lexicode-anki.txt
 /lexicode-wordbook.txt
 
+# Local release artifacts (produced by installer / release workflow)
+/lexicode-v*-windows-x64.zip*
+/lexicode-v*-windows-x64-setup.exe*
+/SHA256SUMS.txt
+
 # LexiCode runtime data / local secrets
 /.lexicode/
 /audio/
