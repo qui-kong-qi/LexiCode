@@ -524,6 +524,8 @@ cargo run --release --locked
 
 如果 LexiCode 对你有帮助，欢迎点一个 ⭐ **Star**、在 [Issues](https://github.com/qui-kong-qi/LexiCode/issues) 反馈问题或建议，或者把它分享给需要查词 / 翻译的朋友。Star 与真实使用反馈会帮助项目被更多人发现。
 
+**捐款 / 赞助（完全可选、自愿，不影响 MIT 许可与功能使用）**：方式、平台对比、开通步骤与隐私/税务注意事项见 [docs/DONATE.md](docs/DONATE.md)。本项目推荐使用**爱发电**主页或**微信赞赏码**；仓库已在 `.github/FUNDING.yml` 预留入口（当前为注释模板、尚未填入真实链接），维护者填入后 GitHub 仓库页会显示 Sponsor 按钮。不捐款也完全没问题，Star / 反馈 / 分享同样有价值。
+
 ## License
 
 本项目采用 [MIT License](LICENSE) 授权。Copyright (c) 2026 LexiCode contributors。

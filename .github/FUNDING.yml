@@ -1,0 +1,23 @@
+# GitHub 赞助入口配置（可选，完全自愿）。
+# 在下面任意一项填入真实值并提交后，GitHub 仓库页右侧会自动出现「Sponsor」按钮。
+# 详细步骤、平台对比与注意事项见 docs/DONATE.md（中文）。
+#
+# 推荐（中国大陆个人维护者）：
+#   1) 先注册「爱发电」页面，拿到形如 https://afdian.com/a/yourname 的链接；
+#   2) 取消下一行注释并填入链接；
+#   3) 如需微信赞赏码 / 支付宝收款码，把二维码图片放到 docs/images/，再在 README 的
+#      「支持这个项目」一节加图（不要把二维码作为 FUNDING.yml 的 custom 链接）。
+#
+# custom:
+#   - https://afdian.com/a/yourname
+#
+# 备选：GitHub Sponsors（需在 GitHub 支持的国家/地区有银行账户或 Stripe 账户；
+# 截至本文撰写时中国大陆个人账户不在收款地区名单中，以 GitHub 官方页面为准）。
+#
+# github:
+#   - your-github-username
+#
+# 其他平台（Ko-fi / Buy Me a Coffee / Open Collective 等）：
+#
+# custom:
+#   - https://ko-fi.com/yourname

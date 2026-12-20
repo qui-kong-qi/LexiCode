@@ -149,6 +149,10 @@ Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) (the file 
 
 If LexiCode helps you, a ⭐ **Star** and sharing it with others help the project get discovered.
 
+## Support this project
+
+Donations are **optional and voluntary** — they never affect the MIT license or any feature. Stars, issues, and sharing are just as valuable. The available channels, setup steps for maintainers (in mainland China the recommended combination is an **Afdian / 爱发电** page plus a **WeChat 赞赏码** QR code), privacy/tax notes, and configuration examples are documented in [docs/DONATE.md](docs/DONATE.md) (in Chinese). `.github/FUNDING.yml` is pre-wired as a commented template; once the maintainer fills in a real URL, GitHub will show the **Sponsor** button on the repository page.
+
 ## License
 
 [MIT](LICENSE) © 2026 LexiCode contributors.
