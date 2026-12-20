@@ -1,12 +1,23 @@
 # LexiCode
 
-> **项目状态（0.2.0）**
->
-> - **版本**：`Cargo.toml` 为 `0.2.0`；v0.2 的改动已提交到 `main`（`7e8f80f`），并已打 `v0.2.0` tag 发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256`，2026-12-20）。
-> - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**157 passed = 117 单元 + 40 集成**；release 产物 `target/release/lexicode.exe`（12,114,944 字节，2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.2.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
-> - **单实例（C-续4）**：已完成（2026-12-20 真机验证通过：重复启动会激活已有窗口；关闭到托盘、最小化、`--minimized` 场景均只保留一个进程）。C-续4 剩余的热键注册失败提示卡 / 重试 / 换键已在 v0.2 中实现（真机状态见下方「真机验证」）。
-> - **真机验证**：已通过——设置页滚动与数据目录行换行、真实整句翻译与布局、主题/界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US、TTS 音频缓存与停止、数据目录迁移与清除缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项（详见 `CHANGELOG.md`）。
-> - **CI / Release**：工作流已跑通：`7e8f80f` 的 CI 运行成功（fmt/clippy/test/build），`v0.2.0` tag 的 Release 运行成功并发布预编译包（Actions 运行 50580646101 / 50580631828）。
+**AI 编程词典 · Windows 桌面取词翻译** —— 在任意应用里选中标识符、单词或整句，按一下 `Ctrl+Alt+D`，拆解 `camelCase` / `snake_case`，按「编程语境」解释、翻译、朗读、收藏。
+
+[![CI](https://github.com/qui-kong-qi/LexiCode/actions/workflows/ci.yml/badge.svg)](https://github.com/qui-kong-qi/LexiCode/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/qui-kong-qi/LexiCode?color=2563eb)](https://github.com/qui-kong-qi/LexiCode/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/qui-kong-qi/LexiCode/total?color=0ea5e9)](https://github.com/qui-kong-qi/LexiCode/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)](https://github.com/qui-kong-qi/LexiCode/releases)
+
+简体中文 | [English](README.en.md)
+
+<a href="https://github.com/qui-kong-qi/LexiCode/releases/latest"><img src="docs/images/social-preview.png" alt="LexiCode — AI 编程词典 · Windows 桌面取词翻译" width="880"></a>
+
+[![demo](docs/images/demo.gif)](docs/images/demo.gif)
+
+> **TL;DR（English）**：LexiCode is a Windows desktop AI dictionary & translator for developers — press a global hotkey over any selected identifier, word, or sentence to split `camelCase`/`snake_case`, explain it in coding context, translate, speak with TTS, and save to a SQLite wordbook. Works with DeepSeek (default) or any OpenAI-compatible API. Rust + egui, MIT.
+
+**下载**：从 [Releases](https://github.com/qui-kong-qi/LexiCode/releases/latest) 下载 `lexicode-v0.2.0-windows-x64.zip`，解压后运行 `lexicode.exe`；首次使用在「设置」页填入 API Key（也支持 `DEEPSEEK_API_KEY` 环境变量）。需要 Windows 10/11 x64。
 
 **LexiCode 是一个 Windows 桌面 AI 编程词典**：在任意应用里选中代码标识符、英文单词、报错或一段中英文，按一下全局热键（默认 `Ctrl+Alt+D`），它会把 `getUserById`、`XMLHttpRequest`、`Vec<T>` 这样的词先拆开再按**编程语境**解释、翻译并支持朗读，还能收进 SQLite 生词本。
 
@@ -21,6 +32,14 @@
 | `Vec<T>`、`Option<Vec<T>>` | 泛型尖括号常被当成标点剥掉 | 保留泛型；只剥最外层配对的 `<...>`（`<Vec<T>>` → `Vec<T>`） |
 | 取词动作 | 复制 → 切窗口 → 粘贴 | 选中后按热键；优先用 UI Automation 读取选区，失败才模拟 `Ctrl+C` 并恢复原剪贴板文本 |
 | 结果沉淀 | 看完即丢 | 可自动/手动加入生词本，支持 CSV / Anki / TXT 导入导出与 TTS 朗读 |
+
+## 适合谁
+
+- 读英文代码库、报错、文档时想快速确认术语含义的开发者；
+- 刚接触编程、想弄懂 `camelCase`、`snake_case`、缩写词根与「为什么这么命名」的学习者；
+- 想要一个不离开当前应用、不复制粘贴、按热键就能查词 / 翻译的 Windows 桌面工具的用户。
+
+常见搜索词：Windows 翻译插件替代、AI 词典、编程词典、全局热键取词、划词翻译、camelCase 拆分、snake_case 命名解释、代码术语解释、报错翻译、DeepSeek 翻译工具、OpenAI 兼容词典、生词本、Anki 导出、TTS 朗读、UI Automation 取词。
 
 ## 功能
 
@@ -346,6 +365,14 @@ cargo run --release --locked
   3. **纯词表**：没有制表符的行按「只有词条、解释为空」导入。
 - 导入同样按词条 upsert；已有词条会被更新解释；只要文件里任意一行看起来像块头（`=== 词条 ===`），整个文件就按块格式解析；因此词条名恰好是这种形状时由导出时的 `\` 转义来保证往返。
 
+## 项目状态（0.2.0）
+
+> - **版本**：`Cargo.toml` 为 `0.2.0`；v0.2 的改动已提交到 `main`（`7e8f80f`），并已打 `v0.2.0` tag 发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256`，2026-12-20）。
+> - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**157 passed = 117 单元 + 40 集成**；release 产物 `target/release/lexicode.exe`（12,114,944 字节，2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.2.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
+> - **单实例（C-续4）**：已完成（2026-12-20 真机验证通过：重复启动会激活已有窗口；关闭到托盘、最小化、`--minimized` 场景均只保留一个进程）。C-续4 剩余的热键注册失败提示卡 / 重试 / 换键已在 v0.2 中实现（真机状态见下方「真机验证」）。
+> - **真机验证**：已通过——设置页滚动与数据目录行换行、真实整句翻译与布局、主题/界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US、TTS 音频缓存与停止、数据目录迁移与清除缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项（详见 `CHANGELOG.md`）。
+> - **CI / Release**：工作流已跑通：`7e8f80f` 的 CI 运行成功（fmt/clippy/test/build），`v0.2.0` tag 的 Release 运行成功并发布预编译包（Actions 运行 50580646101 / 50580631828）。
+
 ## 已知限制
 
 以下均按当前实现如实列出，未实现的不会写成已实现：
@@ -391,7 +418,7 @@ cargo run --release --locked
 
 - 单元测试 117（Windows）：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 13、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 13、`uia` 10、`wordbook` 17。
 - 集成测试 40：`tests/settings_integration.rs` 6、`tests/term_integration.rs` 10、`tests/regression_integration.rs` 6、`tests/txt_integration.rs` 6、`tests/wordbook_integration.rs` 12。
-- 最近一次验证（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全部通过；release exe 12,114,944 字节、12:13:20 构建、SHA-256 见顶部状态块。v0.2 的改动已提交到 `main`，tag 与 CI 结果以 GitHub 页面为准。
+- 最近一次验证（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全部通过；release exe 12,114,944 字节、12:13:20 构建、SHA-256 见「项目状态（0.2.0）」。v0.2 的改动已提交到 `main`，tag 与 CI 结果以 GitHub 页面为准。
 - 测试覆盖：`term` 拆分/规范化、`llm` 提示词与错误/截断/token 上限、`wordbook` 增删查/CSV/Anki/TXT 往返、`capture` 剪贴板还原决策、`uia` 选区清洗、`hotkey` 规范化与错误、`conflict` 白名单、`i18n`、`theme`、`tts` 缓存 key 与清理、`single_instance` 互斥量、`app` 取词清洗与 Markdown 行内解析、以及回归测试（CSV/Anki/TXT、thinking 默认值、旧配置兼容）。
 
 ### CI / Release
@@ -404,7 +431,7 @@ cargo run --release --locked
 
 ```text
 .
-├── assets/                 # 图标源文件、生成脚本（make_icon.py）与多尺寸 ico
+├── assets/                 # 图标源文件、生成脚本（make_icon.py / make_preview.py）与多尺寸 ico
 ├── build.rs                # Windows 下用 rc.exe 嵌入 exe 图标与 VERSIONINFO
 ├── src/
 │   ├── main.rs             # 入口：单实例、设置加载、热键注册、eframe 启动
@@ -425,9 +452,9 @@ cargo run --release --locked
 │   ├── autostart.rs        # HKCU Run 开机自启
 │   └── single_instance.rs  # 命名互斥量单实例与激活旧窗口
 ├── tests/                  # 集成测试（离线）
-├── docs/                   # 架构、提示词、UIA 调研、v0.2 路线图与分工记录
+├── docs/                   # 架构、提示词、UIA 调研、v0.2 路线图与分工记录；docs/images/ 为截图与演示 GIF
 ├── .github/                # Issue 模板、CI 与 Release 工作流
-├── README.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
+├── README.md / README.en.md / CONTRIBUTING.md / CHANGELOG.md / LICENSE
 └── Cargo.toml / Cargo.lock / .gitignore
 ```
 
@@ -443,6 +470,21 @@ cargo run --release --locked
 
 - 报告 Bug 时请附：LexiCode 版本/commit、Windows 版本、复现步骤、期望与实际结果、是否使用自定义 Base URL/模型；**不要贴 API Key、settings.json 或 wordbook.db**。
 - 参与开发前请先跑一遍离线检查命令，确保不联网、不依赖真实 LLM 也能测试。
+
+## 常见问题（FAQ）
+
+- **需要联网吗？** 查词 / 翻译需要访问你配置的 OpenAI 兼容接口（默认 DeepSeek）；生词本、设置、TTS、热键、取词全部本地完成。项目本身不收集遥测，也不会把数据发往第三方（只发给你的模型服务商）。
+- **API Key 怎么填？会在哪？** 在「设置」页填写，保存在 `%APPDATA%\LexiCode\settings.json`；也可以用环境变量 `DEEPSEEK_API_KEY` 临时提供（保存设置时不会把它写入磁盘）。不要把自己的 Key 提交进仓库或贴到 Issue。
+- **支持哪些模型 / 中转？** 任何 OpenAI 兼容的 `/chat/completions` 接口：改 Base URL 和模型即可；DeepSeek 官方接口额外支持「思考模式」开关。协议细节与兼容性见「配置」一节。
+- **支持 macOS / Linux 吗？** 不支持。热键、UI Automation、模拟 `Ctrl+C`、SAPI 朗读、托盘、自启、单实例都依赖 Windows API。
+- **为什么打开时 Windows SmartScreen 会提示？** 目前没有代码签名和安装包，直接分发 exe；可在「更多信息 → 仍要运行」继续，或自行 `cargo build --release`。
+- **怎么收费？** 软件本身 MIT 免费；只有你调用模型接口时按服务商价格计费（简洁档 + 查询缓存能明显省 token）。
+- **数据在哪？怎么备份 / 迁移？** 默认 `%APPDATA%\LexiCode`（`settings.json`、`wordbook.db`、`audio/`）；可在设置页「数据目录」改路径或设 `LEXICODE_DATA_DIR`，保存时复制迁移、旧目录保留。
+- **怎么卸载？** 在设置页关闭开机自启、退出程序，然后删除 exe 与 `%APPDATA%\LexiCode` 即可。
+
+## 支持这个项目
+
+如果 LexiCode 对你有帮助，欢迎点一个 ⭐ **Star**、在 [Issues](https://github.com/qui-kong-qi/LexiCode/issues) 反馈问题或建议，或者把它分享给需要查词 / 翻译的朋友。Star 与真实使用反馈会帮助项目被更多人发现。
 
 ## License
 
