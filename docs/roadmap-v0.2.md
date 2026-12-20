@@ -39,7 +39,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 
 | 编号 | 内容 | 状态 | 实现要点 / 证据 |
 | --- | --- | --- | --- |
-| C-续1 | 主题与简洁现代 UI | ✅ 已实现，真机通过 | `src/theme.rs`（13 单测）：`Theme { Auto, Dark, Light }`、`Palette`、`resolve`、`detect_system_dark`、`apply_theme`；默认偏暗色、自动模式失败回退暗色；顶栏/页签/卡片/设置页分区。真机 11:58 设置页滚动/换行、12:14 主题切换并持久化/English 界面 E2E 通过；全页视觉矩阵截图待补 |
+| C-续1 | 主题与简洁现代 UI | ✅ 已实现，真机通过 | `src/theme.rs`（13 单测）：`Theme { Auto, Dark, Light }`、`Palette`、`resolve`、`detect_system_dark`、`apply_theme`；默认偏暗色、自动模式失败回退暗色；顶栏/页签/卡片/设置页分区。真机 11:58 设置页滚动/换行、12:14 主题切换并持久化/English 界面 E2E 通过；代表截图已入库 `docs/images/`（深色主界面、简洁/详解、缓存命中、浅色英文、设置页上/中/下、热键冲突提示卡，共 9 张；全页视觉矩阵未逐项覆盖） |
 | C-续2 | 窗口置顶 / 固定大小 | ✅ 已实现，真机通过 | `Settings.pinned` / `fixed_size`；`apply_window_prefs` + `sync_window_frame`（winit 只清 `WS_SIZEBOX` 不清 `WS_MAXIMIZEBOX`，需 Win32 兜底）；真机通过（AGENTS 23:00 记录） |
 | C-续3 | 热键可配置 | ✅ 已实现，真机通过 | `src/hotkey.rs`（9 单测）；默认 `Ctrl+Alt+D`；仅修饰键 + A–Z/0–9/F1–F12，无录制按钮；设置页输入 + 应用；失败回滚；真机通过（AGENTS 23:17 记录） |
 | C-续4 | 单实例 + 冲突提示/重试/换键/白名单 | ✅ 已实现，真机通过 | 单实例真机通过（00:17–00:18）；冲突提示卡 + 白名单确认关闭 + 重试 12:14 E2E 通过；实现见 `conflict.rs` 2 单测、`hotkey_prompt`、`app.rs:814` |
@@ -168,14 +168,14 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 **未逐项回填 / 待执行（见 `docs/ARCHITECTURE.md` §9.2）**：
 
 - 逐应用 UIA 矩阵明细（VS Code、Office、终端、提权窗口等）与边界用例；8 种解释语言全矩阵；数据目录迁移空目标/已有库/回滚边界；主题全页截图；
-- 发布步骤：提交推送（`7e8f80f`）、CI、`v0.2.0` tag、Release zip/`.sha256` 已完成（2026-12-20）；截图进 `docs/images/` 未做；安装包、签名、自动更新未做。
+- 发布步骤：提交推送（`7e8f80f`）、CI、`v0.2.0` tag、Release zip/`.sha256` 已完成（2026-12-20）；代表截图已脱敏拷入 `docs/images/` 并由 README 引用；安装包、签名、自动更新未做。
 
 ### 4.3 发布前检查清单
 
 1. 真机 E2E 结果由 lead 统一登记到 `AGENTS.md`；截图/日志（脱敏）补齐并归档。
 2. ~~由 lead 提交并推送 v0.2 改动；确认 CI 绿；打 `v0.2.0` tag，运行 Release 工作流产出 zip 与 `.sha256`~~ ✅ 已完成（`7e8f80f`；CI 50580646101 / Release 50580631828 成功）。
 3. 同步 README/CHANGELOG/CONTRIBUTING（readme-docs/lead）；本文件与 `ARCHITECTURE.md`、`PROMPT.md`、`uia-research.md`、`issues-from-dsh.md` 再核对一次数字与链接。
-4. 截图从 `target/` 拷入 `docs/images/` 并脱敏；README 引用稳定路径。
+4. ~~截图从 `target/` 拷入 `docs/images/` 并脱敏；README 引用稳定路径。~~ ✅ 已完成（9 张脱敏截图；含 `oc_sk_` token 的 `e2e-uia-result.png` 已排除，不入库）。
 5. 用户桌面 `settings.json` / 生词本不受测试影响（用隔离 `%APPDATA%` 验证）。
 
 ---
@@ -184,7 +184,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 
 ### 5.1 v0.2 收尾（发布前）
 
-- C-续8 提交、tag、Release（lead）；UIA 逐应用矩阵与边界用例明细回填；英文界面下后端错误文案中文化残留（可用 i18n key 化后续处理）；截图入 `docs/images/`。
+- C-续8 提交、tag、Release（lead）；UIA 逐应用矩阵与边界用例明细回填；英文界面下后端错误文案中文化残留（可用 i18n key 化后续处理）；~~截图入 `docs/images/`~~ ✅ 已完成。
 - 文档：`AGENTS.md` 顶部“当前进度”与变更记录、`docs/分工详情单.md` §11 由 lead 更新（本轮未改这两份）；`tests` 数、exe 时间/体积以页首本轮数据为准。
 
 ### 5.2 已存在限制（不阻塞 v0.2，详见 `docs/ARCHITECTURE.md` §9.3）

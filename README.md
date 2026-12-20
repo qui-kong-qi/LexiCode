@@ -97,9 +97,21 @@
 
 ## 截图
 
-<!-- screenshot -->
+以下截图来自 v0.2.0 真机 E2E（Windows 11；测试使用隔离配置与测试数据，界面文案为简体中文，另附英文界面一例；不含 API Key 或真实用户数据）：
 
-（截图占位：由用户补充。）
+| 查词 · 简洁档（含 usage 行） | 查词 · 详解档 | 查询缓存命中（0 token） |
+| --- | --- | --- |
+| ![查词 · 简洁档](docs/images/compact.png) | ![查词 · 详解档](docs/images/detailed.png) | ![查询缓存命中](docs/images/cache-hit.png) |
+
+| 主界面（深色） | 英文界面（浅色） | 热键冲突提示卡 |
+| --- | --- | --- |
+| ![主界面](docs/images/main-dark.png) | ![英文界面](docs/images/light-en-result.png) | ![热键冲突提示卡](docs/images/hotkey-conflict.png) |
+
+设置页（顶部 / 中部 / 底部）：
+
+![设置页 · 顶部](docs/images/settings-top.png)
+![设置页 · 中部](docs/images/settings-mid.png)
+![设置页 · 底部](docs/images/settings-bottom.png)
 
 ## 快速开始
 
