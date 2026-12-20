@@ -2,13 +2,13 @@
 
 本文件记录 LexiCode 的显著变更。
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`0.2.0` 是当前版本，v0.2 的改动已提交到 `main`；是否已打 `v0.2.0` tag、是否已有 GitHub Release 与预编译包，以仓库的 Releases / Actions 页面为准。`0.1.0` 只是开发阶段的内部版本号，从未打过 tag 或发布，不再单列。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`0.2.0` 是当前版本，v0.2 的改动已提交到 `main`（`7e8f80f`），已打 `v0.2.0` tag 并发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，2026-12-20）。`0.1.0` 只是开发阶段的内部版本号，从未打过 tag 或发布，不再单列。
 
 ## [0.2.0] - 2026-12-20
 
 > 对应状态（2026-12-20，构建与测试记录，不是发布日期）：`Cargo.toml` 版本为 `0.2.0`；`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**157 passed = 117 单元 + 40 集成**；release 产物 `target/release/lexicode.exe` 为 12,114,944 字节，2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`；exe VERSIONINFO 的 FileVersion / ProductVersion 为 `0.2.0`（`build.rs` 从 `CARGO_PKG_VERSION` 读取）。
 >
-> 仓库与发布：v0.2 的改动已提交到 `main`；`v0.2.0` tag 与 Release 是否已推送、CI 与 Release 工作流在 GitHub Actions runner 上的结果，以仓库的 Actions / Releases 页面为准（文档不逐次记录运行结果）。
+> 仓库与发布：v0.2 的改动已提交到 `main`（`7e8f80f`）；`v0.2.0` tag 与 GitHub Release 已推送/发布（资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B）；CI（run 50580646101）与 Release（run 50580631828）工作流在 GitHub Actions runner 上运行成功。
 >
 > 真机验证：已通过——设置页滚动与数据目录行换行修复、真实整句翻译与布局、主题切换（深色/浅色）与界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US 英文回答、TTS 音频缓存与停止、数据目录迁移与清除缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项。详见 [README.md](README.md) 的「项目状态」。
 
@@ -70,5 +70,5 @@
 - **数据目录**：迁移不删旧目录、不合并目标已有数据库；`settings.json` 不随数据目录迁移；`LEXICODE_DATA_DIR` 为相对路径时回退默认目录并在设置页提示。
 - **导入导出**：TXT 只支持 UTF-8；Anki 导出会替换词条与解释中的制表符/换行，解释里字面量 `<br>` 再导入会变回换行；CSV 4 列识别依赖后两列为标准时间戳；TXT 块格式要求单行词条，任意一行像 `=== 词条 ===` 就按块格式解析；SQLite 无事务封装与 schema 迁移。
 - **生词本**：搜索只匹配词条；删除无确认、无撤销；界面不提供编辑解释（需导出编辑再导入）；`COLLATE NOCASE` 只覆盖 ASCII 大小写；`term` 唯一。
-- **打包与发布**：没有安装包/MSI、自动更新、代码签名、崩溃上报或遥测；`v0.2.0` 的 tag / Release 与 CI/Release runner 结果以 GitHub 页面为准；exe 内嵌 VERSIONINFO 的版本号由 `build.rs` 从 `CARGO_PKG_VERSION` 自动写入（当前 `0.2.0`）；默认模型 `deepseek-flash` 以实际账号可用性为准。
+- **打包与发布**：没有安装包/MSI、自动更新、代码签名、崩溃上报或遥测；`v0.2.0` 的 tag / Release 已发布（zip 5,518,950 B + `.sha256`），CI/Release runner 结果均为成功；exe 内嵌 VERSIONINFO 的版本号由 `build.rs` 从 `CARGO_PKG_VERSION` 自动写入（当前 `0.2.0`）；默认模型 `deepseek-flash` 以实际账号可用性为准。
 - **尚未实现/未纳入本版**：Edge TTS 与在线语音、UI Automation 的更多模式（目前只有 TextPattern）、托盘 `WM_TASKBARCREATED`、安装包与自动更新、正式发布流程（打 tag 后由 `release.yml` 生成 zip + `.sha256` 并创建 Release）。

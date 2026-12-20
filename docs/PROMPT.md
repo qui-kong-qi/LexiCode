@@ -275,7 +275,7 @@ v0.2 不再使用单一系统提示词，而是按场景/档位固定三套，�
 - 2026-12-20 11:25 真机“真实整句翻译”已通过（lead 同步）；
 - 11:58 真机设置页滚动/换行已通过（长提示词说明的界面显示）；
 - 简洁/详解 + usage、解释语言（en-US）、缓存命中、英文界面等真机项已于 lead 12:14 E2E 全部通过（见 `docs/ARCHITECTURE.md` §9.2）；
-- CI/Release runner 未跑；`cargo test` 由 lead 11:59 实测、12:14 复核（157 passed = 117 单元 + 40 集成；`llm.rs` 13 个），`v0.2.0` tag 与 Release 由 lead 执行。
+- CI/Release runner 实跑成功（run 50580646101 / 50580631828）；`cargo test` 由 lead 11:59 实测、12:14 复核（157 passed = 117 单元 + 40 集成；`llm.rs` 13 个）；`v0.2.0` tag 与 Release 已发布（zip 5,518,950 B + `.sha256` 97 B）。
 
 ### 5.3 不要做的事 / 不存在的配置
 

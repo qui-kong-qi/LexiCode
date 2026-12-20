@@ -51,7 +51,7 @@
 - 热键冲突提示卡、重试注册、换键、白名单确认结束进程（12:14 E2E 通过）；热键线程无条件监听（无热键时从剪贴板/手动仍可用）。
 - 设置页「查询与缓存」「数据目录」「热键与白名单」「朗读」「外观」「模型接口」集中展示；保存设置时对 Key/URL/模型 trim、max_tokens 200–4000、temperature 0.0–1.5、解释语言白名单、白名单进程规范化。
 - TTS：`CREATE_NO_WINDOW` 不闪控制台；WAV 缓存（`sapi-wav-v1` 键、`<数据目录>/audio/<hash>.wav`、`PlaySoundW`、回退即时朗读）；设置页缓存开关/清除；停止朗读（查词页 + 生词本页）与退出一致清理子进程。
-- 测试与构建：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（157 passed）、`cargo build --release` 由 lead/Codex 报告全绿（11:59 实测、12:14 复核；12:13:20 重建 exe）；CI/Release 工作流已有，`v0.2.0` tag/Release 由 lead 执行，runner 未跑。
+- 测试与构建：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（157 passed）、`cargo build --release` 由 lead/Codex 报告全绿（11:59 实测、12:14 复核；12:13:20 重建 exe）；CI/Release 工作流已在 runner 实跑成功（50580646101 / 50580631828），`v0.2.0` tag/Release 已发布（zip 5,518,950 B + `.sha256` 97 B）。
 
 ---
 
@@ -67,7 +67,7 @@
 4. **D-续1 数据目录迁移**：12:14 E2E 迁移与清除缓存通过；空目标、目标已有库、回滚边界未逐项记录。
 5. **D-续2/D-续3**：12:14 E2E 解释语言 `en-US`、English 界面通过；8 种语言全矩阵未逐项回填；后端错误仍可能中文。
 6. **C-续1**：12:14 E2E 主题切换并持久化、English 界面通过；亮/暗主题全页截图未归档。
-7. **发布**：提交推送、CI、`v0.2.0` tag、Release zip/`.sha256`、截图进 `docs/images/` 由 lead 执行（尚未完成）。
+7. **发布**：提交推送（`7e8f80f`）、CI、`v0.2.0` tag、Release zip/`.sha256` 已完成（2026-12-20；zip 5,518,950 B + `.sha256` 97 B）；截图进 `docs/images/` 未做。
 
 ### 3.2 代码层限制（当前仍存在）
 

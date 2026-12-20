@@ -2,11 +2,11 @@
 
 > **项目状态（0.2.0）**
 >
-> - **版本**：`Cargo.toml` 为 `0.2.0`；v0.2 的改动已提交到 `main`；是否已有 `v0.2.0` tag、GitHub Release 与预编译包以仓库的 Releases 页面为准（没有 Release 时可按下方「开发」直接构建）。
+> - **版本**：`Cargo.toml` 为 `0.2.0`；v0.2 的改动已提交到 `main`（`7e8f80f`），并已打 `v0.2.0` tag 发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256`，2026-12-20）。
 > - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**157 passed = 117 单元 + 40 集成**；release 产物 `target/release/lexicode.exe`（12,114,944 字节，2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.2.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
 > - **单实例（C-续4）**：已完成（2026-12-20 真机验证通过：重复启动会激活已有窗口；关闭到托盘、最小化、`--minimized` 场景均只保留一个进程）。C-续4 剩余的热键注册失败提示卡 / 重试 / 换键已在 v0.2 中实现（真机状态见下方「真机验证」）。
 > - **真机验证**：已通过——设置页滚动与数据目录行换行、真实整句翻译与布局、主题/界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US、TTS 音频缓存与停止、数据目录迁移与清除缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项（详见 `CHANGELOG.md`）。
-> - **CI / Release**：工作流文件已就绪，最近一次提交与 `v0.2.0` tag 的 CI / Release 运行结果请以 GitHub Actions 与 Releases 页面为准。
+> - **CI / Release**：工作流已跑通：`7e8f80f` 的 CI 运行成功（fmt/clippy/test/build），`v0.2.0` tag 的 Release 运行成功并发布预编译包（Actions 运行 50580646101 / 50580631828）。
 
 **LexiCode 是一个 Windows 桌面 AI 编程词典**：在任意应用里选中代码标识符、英文单词、报错或一段中英文，按一下全局热键（默认 `Ctrl+Alt+D`），它会把 `getUserById`、`XMLHttpRequest`、`Vec<T>` 这样的词先拆开再按**编程语境**解释、翻译并支持朗读，还能收进 SQLite 生词本。
 
@@ -354,7 +354,7 @@ cargo run --release --locked
 - **数据目录**：迁移不删除旧目录、不合并目标已有数据（目标有 `wordbook.db` 就直接用目标的）；`LEXICODE_DATA_DIR` 或 `data_dir` 相对路径会被拒绝并回退默认目录；`settings.json` 不随数据目录迁移；环境变量 `LEXICODE_DATA_DIR` 非法时不会自动清空，只是回退并报错。
 - **环境变量 API Key**：`DEEPSEEK_API_KEY` 只在 `settings.json` 的 `api_key` 为空时生效；保存设置时与当前环境变量相同的 Key 不会被写入磁盘（这是有意的安全行为）；若环境变量被删除或改名，之前依赖它的启动会失去 Key。
 - **思考模式**：只有 Base URL 指向 `api.deepseek.com` 时才会发送 `thinking` 字段；其它兼容接口即使开启该选项也不会发送；被 400/422 以包含 `thinking` 的错误拒绝时会去掉该字段重试一次。
-- **打包与发布**：没有安装包/MSI、自动更新、代码签名；直接分发 exe；`v0.2.0` 的 tag / Release 与 CI 结果以 GitHub 页面为准；首次运行可能触发 Windows SmartScreen 提示。
+- **打包与发布**：没有安装包/MSI、自动更新、代码签名；直接分发 exe；`v0.2.0` 已发布 GitHub Release（`lexicode-v0.2.0-windows-x64.zip` + `.sha256`），CI/Release 均为成功；没有安装包/MSI，首次运行可能触发 Windows SmartScreen 提示。
 - **其他**：无崩溃上报、无遥测、无账号系统；单实例激活在托盘消息失败时按窗口标题 `LexiCode` 兜底，改窗口标题会让兜底失效；`max_tokens` 等数值只做 UI 范围限制，手改 JSON 的极端值可能触发接口错误。
 
 ## 开发
@@ -386,7 +386,7 @@ cargo run --release --locked
 
 - `.github/workflows/ci.yml`：在 `windows-latest` 上跑 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`（离线、不读 secrets）。
 - `.github/workflows/release.yml`：推送 `v*` tag 时在 `windows-latest` 上 `cargo build --release --locked`，打包 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与同名 `.sha256`，并创建 GitHub Release；tag 版本必须与 `Cargo.toml` 的 `version` 一致。
-- **状态说明**：流水线文件已就绪；CI 与 Release 运行结果请以 GitHub Actions 与 Releases 页面为准（本文档不逐次记录历史提交的 CI 结果）；`Cargo.toml` 为 `0.2.0`，`v0.2.0` tag 是否已推送、是否有可下载的 Release 资产以仓库页面为准。
+- **状态说明**：CI（提交 `7e8f80f`，run 50580646101）与 Release（`v0.2.0`，run 50580631828）均已成功；`Cargo.toml` 为 `0.2.0`，`v0.2.0` tag 已推送并发布可下载 Release 资产（`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B）。
 
 ### 目录结构
 
@@ -423,7 +423,7 @@ cargo run --release --locked
 
 - `docs/ARCHITECTURE.md`：模块划分、数据流与设计记录（含托盘 `WM_TASKBARCREATED` 未实现的说明）。
 - `docs/PROMPT.md`：提示词与输出格式；`docs/uia-research.md`：UI Automation 取词调研；`docs/roadmap-v0.2.md`：v0.2 路线图与设计稿。
-- `CHANGELOG.md`：版本变更记录（当前为 0.2.0 未发布条目）；`docs/issues-from-dsh.md`：测试/审查中发现的问题与交接记录。
+- `CHANGELOG.md`：版本变更记录（当前为 0.2.0 条目，2026-12-20 已发布）；`docs/issues-from-dsh.md`：测试/审查中发现的问题与交接记录。
 
 ## 贡献
 

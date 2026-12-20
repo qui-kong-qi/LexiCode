@@ -2,7 +2,7 @@
 
 感谢你愿意改进 LexiCode！本文说明如何报告问题、提交代码以及本地开发约定。项目定位与使用说明见 [README.md](README.md)。
 
-- 项目当前版本为 `0.2.0`：v0.2 的改动已提交到 `main`；`v0.2.0` tag、GitHub Release、预编译安装包与 CI/Release 运行结果以仓库的 Releases / Actions 页面为准。本地记录（2026-12-20）`cargo test` 为 **157 passed = 117 单元 + 40 集成**，`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release --locked` 通过；release 产物 `target/release/lexicode.exe` 为 12,114,944 字节（2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`，VERSIONINFO 0.2.0）。真机验证（主题与界面语言切换、English 界面、简洁/详解与 usage、缓存命中、解释语言、TTS 音频缓存、数据目录迁移、热键冲突提示卡 + 白名单、UIA 取词、单实例）已通过。最新状态以 [README.md](README.md) 顶部的「项目状态」与「开发」章节为准。
+- 项目当前版本为 `0.2.0`：v0.2 的改动已提交到 `main`；`v0.2.0` tag 已推送并发布 GitHub Release（预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256`），CI/Release 运行结果均为成功（2026-12-20，run 50580646101 / 50580631828）。本地记录（2026-12-20）`cargo test` 为 **157 passed = 117 单元 + 40 集成**，`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release --locked` 通过；release 产物 `target/release/lexicode.exe` 为 12,114,944 字节（2026-12-20 12:13:20 构建，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`，VERSIONINFO 0.2.0）。真机验证（主题与界面语言切换、English 界面、简洁/详解与 usage、缓存命中、解释语言、TTS 音频缓存、数据目录迁移、热键冲突提示卡 + 白名单、UIA 取词、单实例）已通过。最新状态以 [README.md](README.md) 顶部的「项目状态」与「开发」章节为准。
 - 参与本项目即表示你同意你的贡献以 [MIT License](LICENSE) 授权。
 
 ## 报告问题
@@ -77,7 +77,7 @@ cargo run --release
 ### 持续集成与发布
 
 - **CI**（`.github/workflows/ci.yml`）：在 push 到 `main`、Pull Request 或手动触发时，于 `windows-latest` 上依次执行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`。历史提交与后续运行结果请以 GitHub Actions 页面为准，本地请先按上面的命令自测。CI 不读取任何 secrets，不调用真实 LLM。
-- **Release**（`.github/workflows/release.yml`）：推送 `v*` tag 时构建 Windows release，校验 tag 版本与 `Cargo.toml` 的 `package.version` 一致，生成 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与同名 `.sha256`，并创建 GitHub Release。`v0.2.0` tag 是否已推送、Release 是否已创建及资产内容以仓库 Releases / Actions 页面为准；涉及发布流程的改动请先与维护者确认。
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` tag 时构建 Windows release，校验 tag 版本与 `Cargo.toml` 的 `package.version` 一致，生成 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与同名 `.sha256`，并创建 GitHub Release。`v0.2.0` tag 已推送、Release 已创建（资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 均成功）；涉及发布流程的改动请先与维护者确认。
 
 ## 测试要求
 

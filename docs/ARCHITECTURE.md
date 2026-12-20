@@ -2,11 +2,11 @@
 
 > 文档性质：当前仓库的架构与实现说明（面向维护者）。
 >
-> 适用版本：`Cargo.toml` 版本 `0.2.0`（`build.rs` 的 VERSIONINFO 已改为读取 `CARGO_PKG_VERSION`，FileVersion/ProductVersion 核对为 `0.2.0`；`v0.2.0` tag 与 GitHub Release 由 lead 执行，提交/推送状态以 lead 的 Git 记录为准）。
+> 适用版本：`Cargo.toml` 版本 `0.2.0`（`build.rs` 的 VERSIONINFO 已改为读取 `CARGO_PKG_VERSION`，FileVersion/ProductVersion 核对为 `0.2.0`；v0.2 改动已提交 `main` `7e8f80f`，`v0.2.0` tag 与 GitHub Release 已发布：`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B）。
 >
 > 代码基线：2026-12-20 12:03 的 `src/**`、`tests/**`、`Cargo.toml`、`build.rs`、`assets/**`。
 >
-> 验证摘要（2026-12-20）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release` 全绿（lead 11:59 实测、12:14 复核）；测试 **157 passed = 117 单元（Windows）+ 40 集成**；release exe 12,114,944 B、mtime 2026-12-20 12:13:20、SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`（lead 12:13:20 重建）。真机 E2E 已全部通过（lead 12:14 报告，见 §9.2）；CI / Release runner 未跑，tag/Release 未发布；本文档由 arch-docs 于 12:04–12:10 同步、12:16 按 lead 12:14 复核更新。
+> 验证摘要（2026-12-20）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release` 全绿（lead 11:59 实测、12:14 复核）；测试 **157 passed = 117 单元（Windows）+ 40 集成**；release exe 12,114,944 B、mtime 2026-12-20 12:13:20、SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`（lead 12:13:20 重建）。真机 E2E 已全部通过（lead 12:14 报告，见 §9.2）；CI / Release 已在 runner 实跑成功（CI 50580646101 / Release 50580631828），tag `v0.2.0` 与 GitHub Release 已发布（zip 5,518,950 B + `.sha256` 97 B）；本文档由 arch-docs 于 12:04–12:10 同步、12:16 按 lead 12:14 复核更新。
 >
 > 适用范围：本文件只描述当前实现，不写路线图（见 `docs/roadmap-v0.2.md`）或提示词细节（见 `docs/PROMPT.md`）。图中/文中提到的行号均为当前源码行号，源码再改后需同步。
 >
@@ -576,7 +576,7 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 | 数据目录迁移（更改目录/复制/目标已有 DB/环境变量覆盖/回滚） | ✅ 已通过（12:14 E2E） | 迁移与清除缓存通过；边界矩阵未逐项记录 |
 | 热键冲突提示卡 + 白名单关闭重试 | ✅ 已通过（12:14 E2E） | `conflict.rs` 2 单测；提示卡 + 白名单确认关闭 + 重试通过 |
 | UIA/热键取词 + 剪贴板恢复（逐应用矩阵：记事本/Chrome/VS Code/Word/Terminal 等） | ✅ 已通过（12:14 E2E，取词与剪贴板恢复） | `uia.rs` 10 单测（sanitize）+ `capture.rs` 13 单测（回退策略）；逐应用矩阵未逐项回填 |
-| CI / Release workflow（tag `v0.2.0`、`lexicode-v0.2.0-windows-x64.zip` + sha256） | ⏳ 待执行 | runner 未跑；`v0.2.0` tag 与 Release 由 lead 执行；CI/Release 工作流已有 |
+| CI / Release workflow（tag `v0.2.0`、`lexicode-v0.2.0-windows-x64.zip` + sha256） | ✅ 已通过 | runner 实跑成功：CI run 50580646101；Release run 50580631828，已发布 zip 5,518,950 B + sha256 97 B |
 | 安装包 / 自动更新 / 代码签名 | ❌ 未实现 | 见 §9.3 |
 
 ### 9.3 已知限制与残余问题
@@ -612,7 +612,7 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 21. 主题/i18n：`Theme::Auto` 依赖 egui `ThemePreference::System` 与系统主题检测（检测不到时回退深色）；主题/语言保存后立即生效，但未保存的 draft 不会预览；英文界面未覆盖后端错误、托盘菜单/窗口标题、`describe_register_error` 等；无 key 表/翻译工作流，新增文案要手工补齐中英。
 22. 托盘/自启：未处理 `WM_TASKBARCREATED`（Explorer 重启后图标不自动恢复）；托盘创建失败则无托盘（关闭即退出、`--minimized` 不隐藏）；`EmptyWorkingSet` 只是提示系统回收，不保证内存立即下降；自启只写 HKCU Run（无计划任务/服务/提权），`is_enabled` 是只读检查，不自动修复被手工删掉的值；`sync` 只在保存设置时调用。
 23. UIA 能力缓存、每应用策略、`IUIAutomation2` 超时、`WM_TASKBARCREATED`、Edge TTS（MP3）、安装包/自动更新/代码签名、按 exe 路径/签名的冲突白名单、配置版本迁移、查询缓存 TTL、`lookups` 清理、流式输出（当前恒 `stream:false`）均未实现。
-24. 构建/发布：`Cargo.toml` 版本 0.2.0，`build.rs` VERSIONINFO 的 FileVersion/ProductVersion 已核对为 0.2.0；`v0.2.0` tag、GitHub Release 与提交推送由 lead 执行（以 lead 记录为准）；CI/Release workflow 未在 runner 实跑；release exe 为本地构建产物（12,114,944 B，SHA-256 见 §9.1）；未做安装包/签名，分发时可能触发 SmartScreen 提示。
+24. 构建/发布：`Cargo.toml` 版本 0.2.0，`build.rs` VERSIONINFO 的 FileVersion/ProductVersion 已核对为 0.2.0；`v0.2.0` tag、GitHub Release 与提交推送已完成（`7e8f80f`；Release 已发布 zip 5,518,950 B + sha256）；CI/Release workflow 已在 runner 实跑成功；release exe 为本地构建产物（12,114,944 B，SHA-256 见 §9.1）；未做安装包/签名，分发时可能触发 SmartScreen 提示。
 
 ### 9.4 文档同步范围与待同步项
 

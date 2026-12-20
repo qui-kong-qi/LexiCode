@@ -1,6 +1,6 @@
 # LexiCode v0.2 路线图与设计（2026-12-20 12:16 复核）
 
-> **状态（按 2026-12-20 12:06 源码、lead 11:59 测试与 12:14 E2E 复核更新）**：v0.2 功能开发与真机 E2E 已全部通过，当前处于发布准备阶段。已有 157 passed = 117 单元（Windows）+ 40 集成；release exe 为 12,114,944 B（mtime 2026-12-20 12:13:20，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`，lead 12:13:20 重建）；`build.rs` VERSIONINFO 已改为读取 `CARGO_PKG_VERSION`（当前 0.2.0）；`v0.2.0` tag、CI 与 GitHub Release 由 lead 执行（提交/推送状态以 lead 的 Git 记录为准）。
+> **状态（按 2026-12-20 12:06 源码、lead 11:59 测试与 12:14 E2E 复核更新）**：v0.2 功能开发与真机 E2E 已全部通过，已于 2026-12-20 发布 v0.2.0（commit `7e8f80f`、tag `v0.2.0`，GitHub Release 资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B；CI/Release 均为成功）。已有 157 passed = 117 单元（Windows）+ 40 集成；release exe 为 12,114,944 B（mtime 2026-12-20 12:13:20，SHA-256 `F9F68C9F09B3BCD4026534BE6F24D581DCE32064A927E4CA461137A169A21AC6`，lead 12:13:20 重建）；`build.rs` VERSIONINFO 已改为读取 `CARGO_PKG_VERSION`（当前 0.2.0）；`v0.2.0` tag、CI 与 GitHub Release 由 lead 执行（提交/推送状态以 lead 的 Git 记录为准）。
 >
 > 真机状态：A3 冒烟、C-续1 主题/界面语言、C-续4 单实例 + 冲突提示卡/白名单/重试、C-续5 简洁/详解+usage、C-续6 缓存命中 0 token、C-续7 TTS WAV 缓存与停止、C-续9 托盘/自启/图标/TXT、D-续1 数据目录迁移与清除缓存、D-续2 解释语言 en-US、D-续3 English 界面、整句翻译、UIA/热键取词+剪贴板恢复均已于 lead 12:14 E2E 通过；逐应用 UIA 矩阵与边界明细未逐项回填，安装包/签名/自动更新未做（以 `docs/ARCHITECTURE.md` §9.2 为准）。本 agent（arch-docs）未运行 `cargo` / `git`，源码行号与测试数按 12:03–12:06 静态核对；真机结论引用 lead 12:14 复核。
 >
@@ -46,7 +46,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 | C-续5 | 简洁/详解档 + usage + max_tokens | ✅ 已实现，真机通过 | 三套系统提示词 + `PROMPT_VERSION`；`AnswerStyle`；`effective_max_tokens`（简洁档封顶 600）；`lookup_stats` 今日/累计；`format_usage_line`；设置页解释设置；12:14 E2E 简洁/详解与 usage 通过 |
 | C-续6 | 查询缓存 | ✅ 已实现，真机通过 | `lookup_cache` 表；键 `(term, style, model, language, prompt_version)`；命中 0 token 并提示；`force` 跳过；截断/文本不缓存；设置页条数 + 清除；12:14 E2E 命中 0 token 通过 |
 | C-续7 | TTS 音频缓存 | ✅ 已实现，真机通过 | `src/tts.rs`：SAPI 生成 WAV → 缓存到 `<数据目录>/audio/<hash>.wav` → `PlaySoundW` 播放；无缓存/失败回退即时朗读；设置页「缓存朗读音频」+「清除音频缓存」；12:14 E2E WAV 缓存与停止通过 |
-| C-续8 | 发布准备 | 🟡 待发布 | `.gitignore` 已覆盖 v0.2 数据；`Cargo.toml` 版本 `0.2.0`，`build.rs` VERSIONINFO 版本读取 `CARGO_PKG_VERSION`（0.2.0 已核对）；CI/Release 工作流已存在；**`v0.2.0` tag/Release 与提交推送由 lead 执行**；无安装器/签名/自动更新 |
+| C-续8 | 发布准备 | ✅ 已发布 | `.gitignore` 已覆盖 v0.2 数据；`Cargo.toml` 版本 `0.2.0`，`build.rs` VERSIONINFO 版本读取 `CARGO_PKG_VERSION`（0.2.0 已核对）；CI/Release 工作流已存在；`v0.2.0` 已发布（`7e8f80f`、tag、Release zip + sha256）；无安装器/签名/自动更新 |
 | C-续9 | 托盘/关闭到托盘/开机自启/图标/TXT | ✅ 已实现，真机通过 | `tray.rs`、`autostart.rs`、`single_instance.rs`、`build.rs` + `assets/`、`wordbook.rs` TXT；真机（23:50–23:57、11:26、00:17–00:18）；`WM_TASKBARCREATED` 仍未实现 |
 | D-续1 | 数据目录可修改 | ✅ 已实现，真机通过 | `Settings.data_dir` + `LEXICODE_DATA_DIR` 覆盖；`resolve_data_dir`（绝对路径校验）；`migrate_data_dir` 复制库/音频、旧目录保留；设置页输入 + 更改目录/恢复默认/打开目录；12:14 E2E 迁移与清除缓存通过；边界未逐项记录 |
 | D-续2 | 解释语言 | ✅ 已实现，真机通过 | `explain_language` 8 种，默认 `zh-CN`；`language_instruction()`；缓存键含语言；11:25 真实整句翻译、12:14 E2E `en-US` 通过；8 种全矩阵未逐项回填 |
@@ -156,7 +156,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 - `cargo test`：**157 passed = 117 单元（Windows）+ 40 集成**（lead 11:59 实测、12:14 复核）；`src/tts.rs` 另有 1 个 `#[cfg(not(windows))]` 测试未计入。
 - `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`：lead 11:59 报告 exit 0，12:14 复核通过。
 - `cargo build --release`：exe 12,114,944 B（mtime 12:13:20，SHA-256 见页首，lead 12:13:20 重建）；由 Codex/lead 构建，本 agent 未运行。
-- CI/Release：工作流已有；`v0.2.0` tag 与 Release 由 lead 执行，**本轮未触发 runner**，GitHub Release 未发布。
+- CI/Release：已在 GitHub runner 实跑成功（CI 50580646101、Release 50580631828）；`v0.2.0` tag 已推送，GitHub Release 已发布（`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B + `.sha256` 97 B）。
 
 ### 4.2 真机状态（按 lead 12:14 E2E 复核）
 
@@ -168,12 +168,12 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 **未逐项回填 / 待执行（见 `docs/ARCHITECTURE.md` §9.2）**：
 
 - 逐应用 UIA 矩阵明细（VS Code、Office、终端、提权窗口等）与边界用例；8 种解释语言全矩阵；数据目录迁移空目标/已有库/回滚边界；主题全页截图；
-- 发布步骤：提交推送、CI、`v0.2.0` tag、Release zip/`.sha256`、截图进 `docs/images/`（由 lead 执行）；安装包、签名、自动更新未做。
+- 发布步骤：提交推送（`7e8f80f`）、CI、`v0.2.0` tag、Release zip/`.sha256` 已完成（2026-12-20）；截图进 `docs/images/` 未做；安装包、签名、自动更新未做。
 
 ### 4.3 发布前检查清单
 
 1. 真机 E2E 结果由 lead 统一登记到 `AGENTS.md`；截图/日志（脱敏）补齐并归档。
-2. 由 lead 提交并推送 v0.2 改动；确认 CI 绿；打 `v0.2.0` tag，运行 Release 工作流产出 zip 与 `.sha256`，核对 tag 与 `Cargo.toml` 版本一致。
+2. ~~由 lead 提交并推送 v0.2 改动；确认 CI 绿；打 `v0.2.0` tag，运行 Release 工作流产出 zip 与 `.sha256`~~ ✅ 已完成（`7e8f80f`；CI 50580646101 / Release 50580631828 成功）。
 3. 同步 README/CHANGELOG/CONTRIBUTING（readme-docs/lead）；本文件与 `ARCHITECTURE.md`、`PROMPT.md`、`uia-research.md`、`issues-from-dsh.md` 再核对一次数字与链接。
 4. 截图从 `target/` 拷入 `docs/images/` 并脱敏；README 引用稳定路径。
 5. 用户桌面 `settings.json` / 生词本不受测试影响（用隔离 `%APPDATA%` 验证）。
