@@ -1,8 +1,8 @@
 # LexiCode 路线图与设计（v0.3，2026-12-20）
 
-> **状态（按 2026-12-20 13:5x 源码、lead 13:5x 测试与真机记录更新）**：v0.3 三项能力已开发并本地验证——① SSE 流式输出；② 在线 TTS 音色（百度/有道 MP3 + MCI 播放 + SAPI 回退，`tts_engine` 设置）；③ NSIS 安装包 + 可选代码签名（`installer/lexicode.nsi`、`.github/workflows/release.yml`、`docs/SIGNING.md`）。已有 **172 passed = 132 单元（Windows）+ 40 集成**；release exe **12,187,648 B**（2026-12-20 13:47:52，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`，VERSIONINFO 0.3.0）；本地 NSIS 安装包 `lexicode-v0.3.0-windows-x64-setup.exe` **4,086,729 B**（13:54:07，SHA-256 `CC1894DB2D1331B0B4CE51FE53253BCC030A360B616CE2463DCA0C81241DCFF3`），静默安装/启动/卸载通过。**待办**：提交推送 → 打 `v0.3.0` tag → 验证 CI/Release（zip + setup.exe + SHA256SUMS）→ 回写发布结果；签名证书未配置，签名路径仅 workflow 代码、未真机验证。v0.2 已于 2026-12-20 发布（`main` `7e8f80f`、tag `v0.2.0`、Release zip 5,518,950 B + `.sha256` 97 B；CI 50580646101 / Release 50580631828 成功）。
+> **状态（按 2026-12-20 13:5x 源码/测试/真机记录更新；发布结果按 lead 14:15 记录回写）**：**v0.3.0 已发布**（2026-12-20 14:15，`main` = `35841e6`，`35841e6d76322939e37dc6bd92fa248ce0f80f3d`；tag `v0.3.0`；CI run **50589684566** / Release run **50589698117** 成功；https://github.com/qui-kong-qi/LexiCode/releases/tag/v0.3.0 ）。v0.3 三项能力均已落地：① SSE 流式输出；② 在线 TTS 音色（百度/有道 MP3 + MCI 播放 + SAPI 回退，`tts_engine` 设置）；③ NSIS 安装包 + 可选代码签名（`installer/lexicode.nsi`、`.github/workflows/release.yml`、`docs/SIGNING.md`）。已有 **172 passed = 132 单元（Windows）+ 40 集成**；开发机 release exe **12,187,648 B**（2026-12-20 13:47:52，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`，VERSIONINFO 0.3.0）；Release 资产：zip `lexicode-v0.3.0-windows-x64.zip` **5,550,054 B**（SHA-256 `cd0a99e7ecf6aa12c40c71307fca87bd3fab5fb655838fea1948a120d66a2082`）、`-setup.exe` **4,088,154 B**（SHA-256 `76ed4e05c83250c96b731ffa876b0c8c7336d439b7fe65f4f89e86e4c499f8f8`）、zip `.sha256` 97 B、setup `.sha256` 103 B、`SHA256SUMS.txt` 203 B；lead 已下载核对哈希全部匹配。本地安装包 4,086,729 B（13:54:07）静默安装/启动/卸载通过，与 runner 产物略有差异（环境/NSIS 版本差异，均成功）。**签名证书未配置，发布产物未签名**；签名路径仅 workflow 代码、未用真实证书验证。v0.2 已于 2026-12-20 发布（`main` `7e8f80f`、tag `v0.2.0`、Release zip 5,518,950 B + `.sha256` 97 B；CI 50580646101 / Release 50580631828 成功）。
 >
-> 真机状态：v0.3 真机 E2E 通过流式（约 1.5s 半段 + spinner/“正在生成”、4.9s 完成、usage/缓存正常）、在线音色（Auto + `getUserById` → 有道 5,184 B MP3；百度 + 「异步编程」→ 百度 12,384 B MP3；停止正常）、设置页「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）、中/英文设置页 TTS 区无裁剪、安装包本地静默装/启动/卸载；v0.2 真机项见 §4.2。**未逐项回填/未验证**：断网/超时/网关报错/长回答/中途取消的流式边界、Edge TTS、签名（证书路径）、`v0.3.0` tag/CI/Release、逐应用 UIA 矩阵。本 agent（arch-docs）未运行 `cargo` / `git`，源码行号与测试数按 13:5x 静态核对；真机结论引用 lead 13:5x 记录；提交/tag/Release 以 lead 的 Git 记录为准。
+> 真机状态：v0.3 真机 E2E 通过流式（约 1.5s 半段 + spinner/“正在生成”、4.9s 完成、usage/缓存正常）、在线音色（Auto + `getUserById` → 有道 5,184 B MP3；百度 + 「异步编程」→ 百度 12,384 B MP3；停止正常）、设置页「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）、中/英文设置页 TTS 区无裁剪、安装包本地静默装/启动/卸载；v0.2 真机项见 §4.2。**未逐项回填/未验证**：断网/超时/网关报错/长回答/中途取消的流式边界、Edge TTS、签名（证书路径，当前产物未签名）、逐应用 UIA 矩阵；发布流水线（CI/Release）已在 runner 实跑成功、Release 资产已由 lead 核对（见 §4.1）。本 agent（arch-docs）未运行 `cargo` / `git`，源码行号与测试数按 13:5x 静态核对；真机结论引用 lead 13:5x 记录；发布结果以 lead 14:15 记录与 GitHub Release 为准。
 >
 > 实现由 Codex/lead 负责，dsh 负责测试与文档同步；源码与本文冲突时以源码与 `docs/ARCHITECTURE.md` 为准。历史版本见 Git 记录与 `CHANGELOG.md`。
 
@@ -41,7 +41,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 
 ---
 
-## 2. 交付状态总表（2026-12-20 13:5x）
+## 2. 交付状态总表（2026-12-20 13:5x；发布结果截至 14:15）
 
 | 编号 | 内容 | 状态 | 实现要点 / 证据 |
 | --- | --- | --- | --- |
@@ -52,17 +52,17 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 | C-续5 | 简洁/详解档 + usage + max_tokens | ✅ 已实现，真机通过 | 三套系统提示词 + `PROMPT_VERSION`；`effective_max_tokens`（简洁封顶 600）；`lookup_stats`；`format_usage_line`；v0.3 流式下 usage 正常 |
 | C-续6 | 查询缓存 | ✅ 已实现，真机通过 | `lookup_cache` 键 `(term, style, model, language, prompt_version)`；命中 0 token；截断/文本/流式中断不缓存；v0.3 流式完成后写入正常 |
 | C-续7 | TTS 音频缓存 | ✅ 已实现，真机通过 | `src/tts.rs`：SAPI WAV 缓存（`sapi-wav-v1`）+ `PlaySoundW`/回退即时朗读；设置页缓存开关/清除；v0.2 12:14 E2E 通过 |
-| C-续8 | 发布准备 | ✅ v0.2 已发布；v0.3 待发布 | `Cargo.toml`/`Cargo.lock`/VERSIONINFO `0.3.0`；`.gitignore` 忽略本地发布产物；v0.2.0 已发布；**v0.3.0 尚未提交/tag/Release** |
+| C-续8 | 发布准备 | ✅ v0.2、v0.3 均已发布 | `Cargo.toml`/`Cargo.lock`/VERSIONINFO `0.3.0`；`.gitignore` 忽略本地发布产物；v0.2.0 已发布；**v0.3.0 已发布**（`main` `35841e6`、tag `v0.3.0`、CI 50589684566 / Release 50589698117、Release 2026-12-20 14:15；资产见 §4.1） |
 | C-续9 | 托盘/关闭到托盘/开机自启/图标/TXT | ✅ 已实现，真机通过 | `tray.rs`、`autostart.rs`、`build.rs` + `assets/`、`wordbook.rs` TXT；`WM_TASKBARCREATED` 仍未实现 |
 | D-续1 | 数据目录可修改 | ✅ 已实现，真机通过 | `Settings.data_dir` + `LEXICODE_DATA_DIR`；`resolve_data_dir`/`migrate_data_dir`；旧目录保留 |
 | D-续2 | 解释语言 | ✅ 已实现，真机通过 | `explain_language` 8 种，默认 `zh-CN`；`language_instruction`；缓存键含语言；8 种全矩阵未逐项回填 |
 | D-续3 | 界面语言 i18n | ✅ 已实现，真机通过 | `src/i18n.rs`（6 单测）；`ui_language` 即时切换；后端错误字符串仍以中文为主 |
 | — | 整句/段落翻译 | ✅ 已实现，真机通过 | `llm::explain_text`/`explain_text_stream` + `SYSTEM_PROMPT_TEXT`；不写生词本/缓存；v0.3 起默认走流式 |
-| — | UIA 取词 | ✅ 已实现，E2E 通过 | `src/uia.rs`（约 307 行，10 单测）+ `capture.rs` UIA-first（500ms 预算、Ctrl+C 回退，13 单测）；逐应用矩阵未逐项回填 |
+| — | UIA 取词 | ✅ 已实现，E2E 通过 | `src/uia.rs`（约 308 行，10 单测）+ `capture.rs` UIA-first（500ms 预算、Ctrl+C 回退，13 单测）；逐应用矩阵未逐项回填 |
 | **v0.3-流式** | SSE 流式输出 | ✅ 已实现，真机通过 | `llm::explain_stream`/`explain_text_stream`、`build_stream_payload`、SSE 解析、400/422 去 `thinking`/`stream_options` 重试；`app.rs` `Delta{seq,term,text}` + `lookup_seq`；llm 单测 13→17；真机 13:5x 通过（约 1.5s 半段、4.9s 完成） |
 | **v0.3-在线 TTS** | 在线音色（百度/有道 MP3 + MCI） | ✅ 已实现，真机通过 | `TtsEngine{Auto,Baidu,Youdao,Sapi}`、`UsedVoice`、`speak_with_options`；Auto：短英文（≤60 可打印 ASCII）有道→百度，否则百度；失败/取消回退 SAPI；MP3 `<数据目录>/audio/<hash>.mp3` 缓存（域隔离、`.tmp` 原子写、坏缓存自愈）；tts 单测 13→25（Windows 24）；真机有道 5,184 B / 百度 12,384 B MP3 通过；**Edge TTS 未采用（端点 TLS 重置）** |
-| **v0.3-安装包** | NSIS 安装包 + 可选签名 + Release 资产 | ✅ 安装包本地验证；⚠️ 签名未验证；⏳ 发布待做 | `installer/lexicode.nsi`（NSIS 3.13，Unicode，按用户装到 `%LOCALAPPDATA%\Programs\LexiCode`，开始菜单/桌面快捷方式，`HKCU\...\Uninstall\LexiCode`，卸载保留 `%APPDATA%\LexiCode`）；本地 `setup.exe` 4,086,729 B，静默安装/启动/卸载通过；`release.yml` 产出 zip + setup + `.sha256` + `SHA256SUMS.txt`，可选 PFX 签名（未配置证书，仅代码/文档）；`v0.3.0` tag/Release 未执行 |
-| 文档同步 | 本轮文档（ARCHITECTURE/PROMPT/roadmap/issues/uia-research） | ✅ 已按 v0.3 更新，待 lead 复核 | 按 13:5x 源码、172 passed、exe/setup 与真机记录同步；README/CHANGELOG/CONTRIBUTING/AGENTS/分工单由 readme-docs/lead 负责 |
+| **v0.3-安装包** | NSIS 安装包 + 可选签名 + Release 资产 | ✅ 安装包本地与 runner 验证通过；⚠️ 签名未用真实证书验证；✅ v0.3.0 已发布 | `installer/lexicode.nsi`（NSIS 3.13，Unicode，按用户装到 `%LOCALAPPDATA%\Programs\LexiCode`，开始菜单/桌面快捷方式，`HKCU\...\Uninstall\LexiCode`，卸载保留 `%APPDATA%\LexiCode`）；本地 `setup.exe` 4,086,729 B 静默安装/启动/卸载通过；`release.yml` 在 runner 实跑成功（Release run 50589698117）：zip 5,550,054 B、setup 4,088,154 B、各 `.sha256`（97 B/103 B）、`SHA256SUMS.txt` 203 B，lead 核对哈希匹配；**未配置证书 → 未签名产物**，PFX 签名逻辑未用真实证书验证；本地 setup 与 runner 产物略有差异（环境/NSIS 差异） |
+| 文档同步 | 本轮文档（ARCHITECTURE/PROMPT/roadmap/issues/uia-research/SIGNING） | ✅ 已按 v0.3 与发布结果更新（14:1x 回写） | 按 13:5x 源码、172 passed、exe/setup 与真机记录、14:15 Release 记录同步；README/CHANGELOG/CONTRIBUTING/AGENTS/分工单由 readme-docs/lead 负责 |
 
 **测试分布（静态核对，lead 13:5x 实测 172 passed = 132 单元（Windows）+ 40 集成）**：单元 132 = app 5 + autostart 2 + capture 13 + conflict 2 + hotkey 9 + i18n 6 + llm 17 + settings 5 + single_instance 1 + term 8 + theme 13 + tts 24 + uia 10 + wordbook 17；`tts.rs` 另有 1 个 `#[cfg(not(windows))]` 测试（文件内 25，Windows 计 24）。集成 40 = regression 6 + settings 6 + term 10 + txt 6 + wordbook 12。
 
@@ -133,7 +133,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 
 ### 3.11 UIA 取词
 
-- 设计见 `docs/uia-research.md`（§0.2 与 §3.5 为落地状态）；`src/uia.rs`（约 307 行，10 单测）+ `src/capture.rs`（约 582 行，13 单测）；`copy_selection`（`capture.rs:184`）UIA-first（500ms 预算、in-flight 防重入），失败回退 `copy_selection_via_ctrl_c`。
+- 设计见 `docs/uia-research.md`（§0.2 与 §3.5 为落地状态）；`src/uia.rs`（约 308 行，10 单测）+ `src/capture.rs`（约 583 行，13 单测）；`copy_selection`（`capture.rs:184`）UIA-first（500ms 预算、in-flight 防重入），失败回退 `copy_selection_via_ctrl_c`。
 - 清洗与边界见 `docs/ARCHITECTURE.md` §4；逐应用矩阵未逐项回填；来源仍不区分 UIA/Ctrl+C。
 
 ### 3.12 托盘、开机自启、图标与 TXT（C-续9、D-续4）
@@ -164,8 +164,9 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 
 - `installer/lexicode.nsi`（108 行，NSIS 3.13，Unicode + UTF-8 BOM）：按用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`（`RequestExecutionLevel user`，无需管理员）；开始菜单与桌面快捷方式；`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode` 卸载项（DisplayName/Version/Publisher/URLInfoAbout/DisplayIcon/InstallLocation/UninstallString/QuietUninstallString/NoModify/NoRepair/EstimatedSize）；卸载移除文件/快捷方式/卸载键，**保留 `%APPDATA%\LexiCode`**；覆盖安装直接覆盖 exe。
 - `release.yml`（196 行）：push tag `v*` 触发；`windows-latest`；`cargo build --release --locked`；校验 tag 版本与 `Cargo.toml` 一致；可选 PFX 签名（Secrets `WINDOWS_SIGN_CERT_PFX_BASE64`/`WINDOWS_SIGN_CERT_PASSWORD`，timestamp 默认 DigiCert RFC3161，可用 `WINDOWS_SIGN_TIMESTAMP_URL` 覆盖；未配置时 warning 并继续未签名）；打包 `lexicode-v{ver}-windows-x64.zip`（`target/release/lexicode.exe` + `LICENSE` + `README.md`）；安装 `nsis` 并 `makensis` 生成 `-setup.exe`；对各产物生成 `.sha256`（小写十六进制 + 两空格 + 文件名）与 `SHA256SUMS.txt`；`softprops/action-gh-release@v2` 发布 zip、setup、各 `.sha256` 与 `SHA256SUMS.txt`。
-- `docs/SIGNING.md`（104 行）：说明产物、本地构建、NSIS 安装、可选签名、证书注意事项（OV/EV；硬件令牌/云签名不兼容当前 PFX 流程）与 SmartScreen 预期。
-- 本地实测：`makensis` 生成 `lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（13:54:07，SHA-256 见页首）；静默安装（文件/快捷方式/HKCU 卸载项 DisplayVersion 0.3.0）→ 启动（标题 `LexiCode`）→ 静默卸载后文件/快捷方式/注册表清理、`%APPDATA%\LexiCode` 保留。**签名与 Release workflow 以 v0.3.0 的实跑结果为准（尚未执行）**。
+- `docs/SIGNING.md`（113 行）：说明产物、本地构建、NSIS 安装、可选签名、证书注意事项（OV/EV；硬件令牌/云签名不兼容当前 PFX 流程）与 SmartScreen 预期。
+- 本地实测：`makensis` 生成 `lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（13:54:07，SHA-256 见页首）；静默安装（文件/快捷方式/HKCU 卸载项 DisplayVersion 0.3.0）→ 启动（标题 `LexiCode`）→ 静默卸载后文件/快捷方式/注册表清理、`%APPDATA%\LexiCode` 保留。
+- runner 实测（2026-12-20 14:15）：CI run **50589684566** / Release run **50589698117** 成功；Release workflow 在 `windows-latest` 上完整实跑（构建 release、可选签名判断、安装 NSIS 并构建安装包、生成 `.sha256`/`SHA256SUMS.txt`、发布 Release），Release 已发布（https://github.com/qui-kong-qi/LexiCode/releases/tag/v0.3.0 ）；资产 zip 5,550,054 B（SHA-256 `cd0a99e7…`）、setup 4,088,154 B（`76ed4e05…`）、`.sha256` 97 B/103 B、`SHA256SUMS.txt` 203 B，lead 下载核对哈希全部匹配；签名证书未配置 → `::warning::` → 未签名产物，签名逻辑未用真实证书验证；runner setup 与本地 4,086,729 B 略有差异（环境/NSIS 差异）。
 
 ---
 
@@ -176,7 +177,7 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 - `cargo test`：**172 passed = 132 单元（Windows）+ 40 集成**（lead 13:5x 实测）；`src/tts.rs` 文件内 25 个 `#[test]`，其中 1 个 `#[cfg(not(windows))]`，Windows 计 24；`llm.rs` 17 个。
 - `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --release --locked`：lead 13:5x 报告全部通过；构建由 Codex/lead 执行，本 agent 未运行。
 - release 产物：exe **12,187,648 B**（mtime 2026-12-20 13:47:52，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`），VERSIONINFO 0.3.0；本地安装包 4,086,729 B（13:54:07）；两者已由 arch-docs 静态核对文件与哈希（只读命令）。
-- CI/Release：v0.2.0 已实跑成功（CI 50580646101 / Release 50580631828；zip 5,518,950 B + sha256 97 B）；**v0.3.0 尚未提交/tag/CI/Release**。
+- CI/Release：v0.2.0 已实跑成功（CI 50580646101 / Release 50580631828；zip 5,518,950 B + sha256 97 B）；**v0.3.0 已发布**：`main` `35841e6`、tag `v0.3.0`、CI 50589684566 / Release 50589698117 成功、Release 2026-12-20 14:15；资产 zip 5,550,054 B（SHA-256 `cd0a99e7ecf6aa12c40c71307fca87bd3fab5fb655838fea1948a120d66a2082`）、setup 4,088,154 B（SHA-256 `76ed4e05c83250c96b731ffa876b0c8c7336d439b7fe65f4f89e86e4c499f8f8`）、zip `.sha256` 97 B、setup `.sha256` 103 B、`SHA256SUMS.txt` 203 B，lead 下载核对匹配；签名证书未配置，产物未签名。
 
 ### 4.2 真机状态
 
@@ -186,32 +187,34 @@ Windows 桌面词典 + 编程术语解释器（Rust + eframe/egui）：全局热
 - 在线音色：有道（Auto + `getUserById`，5,184 B MP3）、百度（百度 + 「异步编程」，12,384 B MP3）；停止朗读正常；
 - 设置页：「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）；中/英文设置页 TTS 区无裁剪；
 - 安装包：本地静默安装/启动/卸载通过（见 §3.15）；已恢复桌面快捷方式指向 `target\release\lexicode.exe`、setup 移入 `target/`；
-- 未逐项回填：流式断网/超时/网关 400、`[DONE]` 缺失、长回答、中途取消；在线音色断网/接口失败回退 SAPI；签名（证书路径）；`v0.3.0` tag/CI/Release；逐应用 UIA 矩阵；8 种解释语言全矩阵；数据目录迁移边界；主题全页截图。
+- 发布：CI 50589684566 / Release 50589698117 成功，Release `v0.3.0` 已发布（2026-12-20 14:15），资产已由 lead 下载核对；产物未签名（见 §4.1）；
+- 未逐项回填：流式断网/超时/网关 400、`[DONE]` 缺失、长回答、中途取消；在线音色断网/接口失败回退 SAPI；签名（证书路径，当前产物未签名）；逐应用 UIA 矩阵；8 种解释语言全矩阵；数据目录迁移边界；主题全页截图。
 
 **v0.2 真机（lead 12:14 E2E 全部通过）**：
 
 - A3 冒烟、主题/界面语言切换并持久化、English 界面、简洁/详解+usage、缓存命中 0 token、解释语言 en-US、TTS WAV 缓存与停止、数据目录迁移与清除缓存、热键冲突提示卡+白名单+重试、UIA/热键取词+剪贴板恢复、单实例四项；此前 C-续2/3/9、D-续4、整句翻译、设置页滚动等见 `AGENTS.md`。
 
-### 4.3 发布前检查清单
+### 4.3 发布结果与后续核对（2026-12-20 14:15）
 
-1. lead 提交并推送 v0.3 改动；确认 CI 绿；打 `v0.3.0` tag 并运行 Release；核验 zip/setup/`.sha256`/`SHA256SUMS.txt` 与安装包签名状态，回写 `AGENTS.md`、`CHANGELOG.md`、`README.md` 与 `docs/`。
-2. 文档复核：本轮 arch-docs 更新 5 份文档（ARCHITECTURE/PROMPT/roadmap/issues/uia-research）；readme-docs 负责 README/CHANGELOG/CONTRIBUTING；lead 复核数字（172、exe、setup、哈希）、真机证据与链接。
-3. 签名证书若由用户提供：配置 `WINDOWS_SIGN_CERT_PFX_BASE64`/`WINDOWS_SIGN_CERT_PASSWORD` 后重跑 Release 并验证签名与时间戳；否则在 README/Release 说明未签名与 SmartScreen 预期。
-4. 代表截图/安装包/日志归入 `docs/images/` 或 `target/`（不入库）；确认用户真实 `settings.json` / 生词本不被测试影响。
-5. 未逐项真机项（§4.2 列表）在后续小版本补测并回填。
+1. ✅ 提交并推送：`main` = `35841e6`（`35841e6d76322939e37dc6bd92fa248ce0f80f3d`），tag `v0.3.0` 指向同一提交；v0.3 代码与文档（含 `docs/SIGNING.md`、`installer/`、`docs/images/streaming.png`、`docs/images/settings-tts.png`）已提交。
+2. ✅ CI/Release：CI run **50589684566** 成功；Release run **50589698117** 成功（runner 上构建 release、可选签名判断、NSIS 安装包、`.sha256`/`SHA256SUMS.txt`、发布 Release 全流程实跑）。
+3. ✅ Release：GitHub Release `v0.3.0` 已发布（2026-12-20T06:15:25Z / 北京时间 14:15，`draft=false`、`prerelease=false`，https://github.com/qui-kong-qi/LexiCode/releases/tag/v0.3.0 ）；资产 zip 5,550,054 B、setup 4,088,154 B、`.sha256` 97 B/103 B、`SHA256SUMS.txt` 203 B；lead 下载核对 SHA-256 全部匹配。
+4. ⚠️ 签名：证书未配置，runner 走「未配置 → `::warning::` → 发布未签名产物」路径；**产物未签名**，PFX 签名/时间戳/verify 逻辑未用真实证书验证。后续由用户提供 OV/EV 证书并配置 Secrets 后重跑 Release 验证签名与 SmartScreen。
+5. 文档：arch-docs 回写 6 份文档（ARCHITECTURE/PROMPT/roadmap/issues/uia-research/SIGNING）；README/CHANGELOG/CONTRIBUTING 由 readme-docs 同步；AGENTS/分工单由 lead 维护。
+6. 未逐项真机项（§4.2 列表）在后续小版本补测并回填；代表截图/日志归入 `docs/images/` 或 `target/`（不入库）。
 
 ---
 
 ## 5. 后续待办与候选方向
 
-### 5.1 v0.3 收尾（发布前）
+### 5.1 v0.3 收尾（已发布，剩余可选项）
 
-- lead：提交推送、`v0.3.0` tag、CI/Release 实跑与资产核验、回写发布结果；可选 PFX 签名（需用户提供 OV/EV 证书与 Secrets）；README/CHANGELOG/CONTRIBUTING/AGENTS/分工单同步。
-- 真机补测并回填：流式失败/取消/长回答/网关差异；在线音色断网与回退；安装包升级安装/静默卸载保留数据边界；签名与 SmartScreen。
+- ✅ 已完成（2026-12-20 14:15）：提交 `35841e6`、tag `v0.3.0`、CI 50589684566 / Release 50589698117 成功、Release 发布、资产下载核对、文档回写。
+- ⚠️ 剩余：签名证书（需用户提供 OV/EV 证书与 Secrets；当前产物未签名）；真机补测并回填：流式失败/取消/长回答/网关差异；在线音色断网与回退；安装包升级安装/静默卸载保留数据边界；SmartScreen。
 
 ### 5.2 已存在限制（不阻塞 v0.3，详见 `docs/ARCHITECTURE.md` §9.3）
 
-- 托盘 `WM_TASKBARCREATED` 未实现；无自动更新；签名证书未配置（当前 releases 可未签名）；
+- 托盘 `WM_TASKBARCREATED` 未实现；无自动更新；签名证书未配置（v0.3.0 发布产物未签名）；
 - 流式：无主动取消在途 HTTP（换查询只丢弃结果）、总超时 120s、`stream_options` 兼容依赖错误体关键字、不合并多行 `data:`、无打字机节流；
 - 在线 TTS：第三方公开 HTTP 端点无 SLA/可随时变动、UI 线程同步发起、无语音/语速/试听、Edge TTS 未采用、MP3 缓存校验为启发式；
 - UIA：无 IUIAutomation2 超时、仅首个选区 range、来源不区分 UIA/Ctrl+C、无逐应用能力缓存、矩阵未逐项回填；

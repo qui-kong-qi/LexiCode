@@ -17,7 +17,7 @@
 
 > **TL;DR（English）**：LexiCode is a Windows desktop AI dictionary & translator for developers — press a global hotkey over any selected identifier, word, or sentence to split `camelCase`/`snake_case`, stream an explanation in coding context, translate, speak with online or SAPI TTS, and save to a SQLite wordbook. Works with DeepSeek (default) or any OpenAI-compatible API. Rust + egui, MIT.
 
-**下载 / 安装**：从 [Releases](https://github.com/qui-kong-qi/LexiCode/releases/latest) 下载预编译包：安装版 `lexicode-v<版本>-windows-x64-setup.exe`（NSIS 安装包，按当前用户安装，无需管理员权限），或便携版 `lexicode-v<版本>-windows-x64.zip`（解压后运行 `lexicode.exe`）。当前已发布的最新版本为 `v0.2.0`（只有便携版 zip）；`v0.3.0` 的 zip 与 `-setup.exe` 待发布后以 Release 页面为准。首次使用在「设置」页填入 API Key（也支持 `DEEPSEEK_API_KEY` 环境变量）。需要 Windows 10/11 x64；未签名产物首次运行可能触发 SmartScreen 提示，详见 [docs/SIGNING.md](docs/SIGNING.md)。
+**下载 / 安装**：从 [Releases](https://github.com/qui-kong-qi/LexiCode/releases/latest) 下载预编译包：安装版 `lexicode-v<版本>-windows-x64-setup.exe`（NSIS 安装包，按当前用户安装，无需管理员权限），或便携版 `lexicode-v<版本>-windows-x64.zip`（解压后运行 `lexicode.exe`）。当前已发布的最新版本为 `v0.3.0`（2026-12-20），安装版与便携版均已提供，Releases 页面另附各 `.sha256` 与 `SHA256SUMS.txt`（下载后建议先核对 SHA-256；`v0.2.0` 的便携版 zip 仍保留）。首次使用在「设置」页填入 API Key（也支持 `DEEPSEEK_API_KEY` 环境变量）。需要 Windows 10/11 x64；当前发布产物未签名，首次运行可能触发 SmartScreen 提示，详见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 **LexiCode 是一个 Windows 桌面 AI 编程词典**：在任意应用里选中代码标识符、英文单词、报错或一段中英文，按一下全局热键（默认 `Ctrl+Alt+D`），它会把 `getUserById`、`XMLHttpRequest`、`Vec<T>` 这样的词先拆开，再按**编程语境**流式解释（边生成边显示）、翻译并支持朗读（在线音色或离线 SAPI），还能收进 SQLite 生词本。
 
@@ -126,7 +126,7 @@
 - **NSIS 安装包**（`installer/lexicode.nsi`）：按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`，无需管理员权限；创建开始菜单与桌面快捷方式；写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode`，在「设置 → 应用」里可见并可卸载；卸载只删除程序文件、快捷方式与卸载项，**保留** `%APPDATA%\LexiCode` 下的设置、生词本与音频缓存（或你自定义的数据目录）。安装前如果 LexiCode 正在托盘运行，请先从托盘右键「退出」。
 - **发布流水线**（`.github/workflows/release.yml`）：推送 `v*` tag 时构建 release → 校验 tag 与 `Cargo.toml` 版本 → 可选签名 → 打包便携版 `lexicode-v<ver>-windows-x64.zip` 与 `lexicode-v<ver>-windows-x64-setup.exe` → 生成各 `.sha256` 与 `SHA256SUMS.txt` → 发布 GitHub Release。
 - **可选代码签名**：配置仓库 Secrets `WINDOWS_SIGN_CERT_PFX_BASE64`、`WINDOWS_SIGN_CERT_PASSWORD` 后，流水线用 `signtool`（SHA-256 + RFC 3161 时间戳）给 exe 与安装包签名并校验；未配置时输出 warning 并发布未签名产物。证书准备、Secrets 配置、本地签名/验证与 SmartScreen 说明见 [docs/SIGNING.md](docs/SIGNING.md)。
-- 当前版本 `0.3.0` 的安装包与签名能力已完成并在本地实测（详见「项目状态」）；`v0.3.0` tag 尚未创建、GitHub Release 待发布，签名路径未配置真实证书、未真机验证。
+- `v0.3.0` 已于 2026-12-20 发布（`main` `35841e6`、tag `v0.3.0`、GitHub Release 已发布）：runner 上 NSIS 构建、校验文件与 Release 发布步骤均已实跑成功；当前未配置签名证书，流水线走「未配置 → warning → 发布未签名产物」路径，签名路径尚未用真实证书验证。详见「项目状态」与 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ### 数据目录
 
@@ -171,8 +171,8 @@
 - 运行 `lexicode-v<版本>-windows-x64-setup.exe`：按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`，无需管理员权限；创建开始菜单与桌面快捷方式；写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode`，可在「设置 → 应用」卸载。
 - 安装前如果 LexiCode 正在托盘运行，请先从托盘右键「退出」，否则文件被占用会导致覆盖安装失败。
 - 卸载只删除程序文件、快捷方式和卸载项，**保留** `%APPDATA%\LexiCode`（或自定义数据目录）下的设置、生词本与音频缓存。
-- 也可以继续使用便携版 zip（解压即用）。`v0.3.0` 的 zip 与 `-setup.exe` 待发布后在 Releases 页面提供，并附带各 `.sha256` 与 `SHA256SUMS.txt`。
-- 代码签名是可选的：未配置签名证书时发布的是未签名产物，首次运行会出现 SmartScreen「未知发布者」提示；证书准备、Secrets 配置、流水线行为与本地验证见 [docs/SIGNING.md](docs/SIGNING.md)。
+- 也可以继续使用便携版 zip（解压即用）：`v0.3.0` 的 zip 与 `-setup.exe` 已在 [Releases](https://github.com/qui-kong-qi/LexiCode/releases/latest) 提供，并附带各 `.sha256` 与 `SHA256SUMS.txt`；下载后可用 `Get-FileHash -Algorithm SHA256 <文件>` 与 Release 页面的校验值核对。
+- 代码签名是可选的：当前未配置签名证书，已发布的 `v0.3.0` exe、安装包与 `v0.2.0` zip 均为未签名产物，首次运行会出现 SmartScreen「未知发布者」提示；配置 Secrets 后流水线会自动签名（该路径尚未用真实证书验证）。证书准备、Secrets 配置、流水线行为与本地验证见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ### 运行
 
@@ -403,11 +403,11 @@ cargo run --release --locked
 
 ## 项目状态（0.3.0）
 
-> - **版本与发布状态**：`Cargo.toml` 为 `0.3.0`；v0.3 的改动**尚未提交/推送**（已推送的 `main` 仍为 v0.2.0 的 `7e8f80f`），`v0.3.0` tag 尚未创建、GitHub Release 待发布。已发布的最新 Release 是 `v0.2.0`（2026-12-20，`main` `7e8f80f`、tag `v0.2.0`，资产 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 成功）。
-> - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**172 passed = 132 单元 + 40 集成**；release 产物 `target/release/lexicode.exe`（12,187,648 字节，2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.3.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
+> - **版本与发布状态**：`Cargo.toml` 为 `0.3.0`；**`v0.3.0` 已于 2026-12-20 发布**：`main` 为 `35841e6`（`35841e6d76322939e37dc6bd92fa248ce0f80f3d`，「feat: v0.3.0 - streaming SSE output, online TTS voices, NSIS installer with optional code signing」），tag `v0.3.0` 指向同一提交；GitHub Release `v0.3.0` 已发布（2026-12-20T06:15:25Z，北京时间 14:15，非草稿、非预发布）：https://github.com/qui-kong-qi/LexiCode/releases/tag/v0.3.0 。Release 资产：`lexicode-v0.3.0-windows-x64.zip` 5,550,054 B（SHA-256 `cd0a99e7ecf6aa12c40c71307fca87bd3fab5fb655838fea1948a120d66a2082`）、`lexicode-v0.3.0-windows-x64-setup.exe` 4,088,154 B（SHA-256 `76ed4e05c83250c96b731ffa876b0c8c7336d439b7fe65f4f89e86e4c499f8f8`）、`lexicode-v0.3.0-windows-x64.zip.sha256`（97 B）、`lexicode-v0.3.0-windows-x64-setup.exe.sha256`（103 B）与 `SHA256SUMS.txt`（203 B）；CI run 50589684566 与 Release run 50589698117 均成功（已下载资产并核对 SHA-256 全部匹配）。历史版本 `v0.2.0` 于 2026-12-20 发布（`main` 曾为 `7e8f80f`、tag `v0.2.0`，资产 zip 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 成功）。
+> - **测试与构建**（2026-12-20，本地记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**172 passed = 132 单元 + 40 集成**；本地 release 产物 `target/release/lexicode.exe`（12,187,648 字节，2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`；开发机构建，Release zip 内的 `lexicode.exe` 由 CI runner 构建，以 Release 资产为准）；exe 的 VERSIONINFO（FileVersion / ProductVersion）为 `0.3.0`，由 `build.rs` 从 `CARGO_PKG_VERSION` 读取。
 > - **真机验证**：v0.2 全量 E2E 已通过（整句翻译与布局、主题/界面语言切换并持久化、English 界面、简洁/详解与 usage 行、缓存命中 0 token、解释语言 en-US、TTS WAV 缓存/停止、数据目录迁移与清缓存、热键冲突提示卡 + 白名单确认关闭 + 重试、UIA/热键取词与剪贴板恢复、单实例四项）。v0.3 新增项已实测：流式逐字输出（约 1.5s 时已显示半段内容 +「正在生成」spinner，4.9s 完成，usage 行与缓存照常）、重复查询缓存命中、`tts_engine=auto` 短英文自动使用「在线音色 · 有道」并写入 `*.mp3`（5,184 B）、`tts_engine=baidu` 中文「异步编程」使用「在线音色 · 百度」并写入 `*.mp3`（12,384 B）、停止朗读正常、设置页「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）、zh/dark 设置页无裁剪。
-> - **安装包**：本地实测 `makensis` 构建 `lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（2026-12-20 13:54:07）；静默安装后文件、桌面/开始菜单快捷方式、HKCU 卸载项（DisplayVersion 0.3.0）与安装版 exe 启动（窗口标题 LexiCode）均正常；静默卸载后文件、快捷方式、注册表全部删除，`%APPDATA%\LexiCode` 保留。
-> - **CI / Release**：`v0.2.0` 的 CI 与 Release 在 GitHub Actions runner 上成功；**v0.3.0 尚未在 GitHub runner 上实跑发布**，也未配置签名证书（签名路径仅 workflow 代码，未真机验证）；未配置签名时发布未签名产物，SmartScreen 会提示「未知发布者」，详见 [docs/SIGNING.md](docs/SIGNING.md)。
+> - **安装包**：`v0.3.0` 的 Release 资产 `lexicode-v0.3.0-windows-x64-setup.exe` 为 4,088,154 B（runner 上由 `makensis` 构建，发布流程实跑成功）；本地另实测 `makensis` 构建 4,086,729 B（2026-12-20 13:54:07），与 runner 产物略有差异（环境/NSIS 版本差异），两者均可正常构建；静默安装后文件、桌面/开始菜单快捷方式、HKCU 卸载项（DisplayVersion 0.3.0）与安装版 exe 启动（窗口标题 LexiCode）均正常；静默卸载后文件、快捷方式、注册表全部删除，`%APPDATA%\LexiCode` 保留。
+> - **CI / Release**：`v0.2.0` 与 `v0.3.0` 的 CI 与 Release 均已在 GitHub Actions runner 上实跑成功（`v0.3.0`：CI run 50589684566、Release run 50589698117；runner 上的 NSIS 构建、校验文件与 GitHub Release 发布步骤均成功）；当前未配置签名证书，发布产物为未签名（SmartScreen 会提示「未知发布者」），签名路径未用真实证书验证，详见 [docs/SIGNING.md](docs/SIGNING.md)。
 
 ## 已知限制
 
@@ -429,7 +429,7 @@ cargo run --release --locked
 - **数据目录**：迁移不删除旧目录、不合并目标已有数据（目标有 `wordbook.db` 就直接用目标的）；`LEXICODE_DATA_DIR` 或 `data_dir` 相对路径会被拒绝并回退默认目录；`settings.json` 不随数据目录迁移；环境变量 `LEXICODE_DATA_DIR` 非法时不会自动清空，只是回退并报错。
 - **环境变量 API Key**：`DEEPSEEK_API_KEY` 只在 `settings.json` 的 `api_key` 为空时生效；保存设置时与当前环境变量相同的 Key 不会被写入磁盘（这是有意的安全行为）；若环境变量被删除或改名，之前依赖它的启动会失去 Key。
 - **思考模式**：只有 Base URL 指向 `api.deepseek.com` 时才会发送 `thinking` 字段；其它兼容接口即使开启该选项也不会发送；被 400/422 以包含 `thinking` 的错误拒绝时会去掉该字段重试一次。
-- **打包与发布**：已提供 NSIS 安装包脚本（本地实测 `-setup.exe` 4,086,729 B）与 release 流水线（zip + 安装包 + 各 `.sha256` + `SHA256SUMS.txt`）；**未在 GitHub runner 上实跑 v0.3.0 发布**，`v0.3.0` tag 尚未创建、Release 待发布；代码签名可选，当前未配置证书、签名路径未真机验证，未配置时发布未签名产物，首次运行可能触发 SmartScreen 提示；没有自动更新、MSI 或 Microsoft Store 分发包；崩溃上报与遥测未实现。
+- **打包与发布**：已提供 NSIS 安装包与 release 流水线（zip + 安装包 + 各 `.sha256` + `SHA256SUMS.txt`）；`v0.3.0` 已发布（2026-12-20，runner 实跑成功；本地安装包 4,086,729 B 与 runner 资产 4,088,154 B 略有差异，属环境/NSIS 版本差异）；当前未配置签名证书，发布产物未签名、首次运行可能触发 SmartScreen 提示，签名路径未用真实证书验证；没有自动更新、MSI 或 Microsoft Store 分发包；崩溃上报与遥测未实现。
 - **其他**：无崩溃上报、无遥测、无账号系统；单实例激活在托盘消息失败时按窗口标题 `LexiCode` 兜底，改窗口标题会让兜底失效；`max_tokens` 等数值只做 UI 范围限制，手改 JSON 的极端值可能触发接口错误。
 
 ## 开发
@@ -454,14 +454,14 @@ cargo run --release --locked
 
 - 单元测试 132（Windows）：`app` 5、`autostart` 2、`capture` 13、`conflict` 2、`hotkey` 9、`i18n` 6、`llm` 17、`settings` 5、`single_instance` 1、`term` 8、`theme` 13、`tts` 24、`uia` 10、`wordbook` 17。
 - 集成测试 40：`tests/settings_integration.rs` 6、`tests/term_integration.rs` 10、`tests/regression_integration.rs` 6、`tests/txt_integration.rs` 6、`tests/wordbook_integration.rs` 12。
-- 最近一次验证（2026-12-20，本地记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全部通过；release exe 12,187,648 字节、13:47:52 构建、SHA-256 见「项目状态（0.3.0）」。v0.3 的改动尚未提交/推送，tag 与 CI/Release 结果以 GitHub 页面为准。
+- 最近一次验证（2026-12-20，本地记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全部通过；release exe 12,187,648 字节、13:47:52 构建、SHA-256 见「项目状态（0.3.0）」。`v0.3.0` 已提交并推送（`main` `35841e6`）、打 tag `v0.3.0` 并发布 Release；CI run 50589684566 / Release run 50589698117 成功。
 - 测试覆盖：`term` 拆分/规范化、`llm` 提示词与错误/截断/token 上限/流式 SSE 消息与 payload/兼容重试、`wordbook` 增删查/CSV/Anki/TXT 往返、`capture` 剪贴板还原决策、`uia` 选区清洗、`hotkey` 规范化与错误、`conflict` 白名单、`i18n`、`theme`、`tts` 缓存 key/在线候选/MP3 校验与清理、`single_instance` 互斥量、`app` 取词清洗与 Markdown 行内解析、以及回归测试（CSV/Anki/TXT、thinking 默认值、旧配置兼容）。
 
 ### CI / Release
 
 - `.github/workflows/ci.yml`：在 `windows-latest` 上跑 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`、`cargo build --locked`（离线、不读 secrets）。
 - `.github/workflows/release.yml`：推送 `v*` tag 时在 `windows-latest` 上 `cargo build --release --locked` → 校验 tag 版本与 `Cargo.toml` 版本一致 → 可选签名（`WINDOWS_SIGN_CERT_PFX_BASE64` / `WINDOWS_SIGN_CERT_PASSWORD`、可选 `WINDOWS_SIGN_TIMESTAMP_URL`，signtool SHA-256 + RFC 3161 时间戳 + verify）→ 安装 NSIS → 打包 `lexicode-v<version>-windows-x64.zip`（含 `lexicode.exe`、`LICENSE`、`README.md`）与 `makensis` 生成的 `lexicode-v<version>-windows-x64-setup.exe` → 可选签安装包 → 生成各 `.sha256` 与 `SHA256SUMS.txt` → 创建 GitHub Release。未配置签名 Secrets 时输出 warning 并发布未签名产物。详见 [docs/SIGNING.md](docs/SIGNING.md)。
-- **状态说明**：`v0.2.0` 的 CI（提交 `7e8f80f`，run 50580646101）与 Release（run 50580631828）已成功，`Cargo.toml` 为 `0.3.0`，`v0.2.0` 已发布（`lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B）。v0.3.0 **尚未在 GitHub runner 上实跑发布**，`v0.3.0` tag 尚未创建；安装包只在本地用 `makensis` 实测通过（`lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B，13:54:07 构建），签名路径未配置证书、未真机验证。
+- **状态说明**：`v0.2.0` 的 CI（提交 `7e8f80f`，run 50580646101）与 Release（run 50580631828）已成功；`v0.3.0` 的 CI（提交 `35841e6`，run 50589684566）与 Release（run 50589698117）也已成功，`v0.3.0` 的 tag 与 GitHub Release 已发布（2026-12-20）。Release 资产：zip 5,550,054 B、setup.exe 4,088,154 B、各 `.sha256` 与 `SHA256SUMS.txt`；runner 上 NSIS 构建、校验与发布步骤实跑成功（本地安装包 4,086,729 B 与 runner 产物 4,088,154 B 略有差异，属环境/NSIS 版本差异）。未配置签名证书，发布产物未签名（SmartScreen 提示），签名路径未用真实证书验证。
 
 ### 目录结构
 
@@ -500,7 +500,7 @@ cargo run --release --locked
 - `docs/ARCHITECTURE.md`：模块划分、数据流与设计记录（含托盘 `WM_TASKBARCREATED` 未实现的说明）。
 - `docs/PROMPT.md`：提示词与输出格式；`docs/uia-research.md`：UI Automation 取词调研；`docs/roadmap-v0.2.md`：v0.2 路线图与设计稿。
 - `docs/SIGNING.md`：NSIS 安装包、代码签名证书/Secrets 配置、发布流水线行为、SmartScreen 与安全注意。
-- `CHANGELOG.md`：版本变更记录（当前维护 `0.3.0 - 未发布` 与已发布的 `0.2.0`）；`docs/issues-from-dsh.md`：测试/审查中发现的问题与交接记录。
+- `CHANGELOG.md`：版本变更记录（当前维护 `0.3.0 - 2026-12-20` 与已发布的 `0.2.0`）；`docs/issues-from-dsh.md`：测试/审查中发现的问题与交接记录。
 
 ## 贡献
 
@@ -515,7 +515,7 @@ cargo run --release --locked
 - **API Key 怎么填？会在哪？** 在「设置」页填写，保存在 `%APPDATA%\LexiCode\settings.json`；也可以用环境变量 `DEEPSEEK_API_KEY` 临时提供（保存设置时不会把它写入磁盘）。不要把自己的 Key 提交进仓库或贴到 Issue。
 - **支持哪些模型 / 中转？** 任何 OpenAI 兼容的 `/chat/completions` 接口：改 Base URL 和模型即可；DeepSeek 官方接口额外支持「思考模式」开关。协议细节与兼容性见「配置」一节。
 - **支持 macOS / Linux 吗？** 不支持。热键、UI Automation、模拟 `Ctrl+C`、SAPI 朗读、托盘、自启、单实例都依赖 Windows API。
-- **为什么打开时 Windows SmartScreen 会提示？** 发布流水线支持可选的代码签名，但当前仓库未配置签名证书，因此构建出的 exe 与安装包未签名（已发布的 `v0.2.0` zip 未签名；`v0.3.0` 的安装包待发布后同样为未签名产物，除非配置证书），首次运行会提示「未知发布者」；可点「更多信息 → 仍要运行」继续，或自行构建。证书、Secrets 配置与本地验证见 [docs/SIGNING.md](docs/SIGNING.md)。
+- **为什么打开时 Windows SmartScreen 会提示？** 发布流水线支持可选的代码签名，但当前仓库未配置签名证书，因此已发布的 `v0.3.0` exe、安装包与 `v0.2.0` zip 均为未签名产物（配置 Secrets 后流水线会自动签名，但该路径尚未用真实证书验证），首次运行会提示「未知发布者」；可点「更多信息 → 仍要运行」继续，或自行构建。证书、Secrets 配置与本地验证见 [docs/SIGNING.md](docs/SIGNING.md)。
 - **怎么收费？** 软件本身 MIT 免费；只有你调用模型接口时按服务商价格计费（简洁档 + 查询缓存能明显省 token）。
 - **数据在哪？怎么备份 / 迁移？** 默认 `%APPDATA%\LexiCode`（`settings.json`、`wordbook.db`、`audio/`）；可在设置页「数据目录」改路径或设 `LEXICODE_DATA_DIR`，保存时复制迁移、旧目录保留。
 - **怎么卸载？** 使用安装包时，可在「设置 → 应用」卸载（或运行安装目录的 `Uninstall.exe`），卸载只删程序、快捷方式与卸载项并保留 `%APPDATA%\LexiCode`；便携版请在设置页关闭开机自启、退出程序后删除 exe；如不再需要数据，再手动删除 `%APPDATA%\LexiCode`（或自定义数据目录）。

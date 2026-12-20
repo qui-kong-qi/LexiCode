@@ -2,11 +2,11 @@
 
 > 文档性质：当前仓库的架构与实现说明（面向维护者）。
 >
-> 适用版本：`Cargo.toml` 版本 `0.3.0`（`build.rs` 的 VERSIONINFO 读取 `CARGO_PKG_VERSION`，当前 `0.3.0`）。v0.2.0 已发布（`main` `7e8f80f`、tag `v0.2.0`、GitHub Release `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B）；**v0.3.0 的提交、tag、CI/Release 与安装包/zip 发布尚未执行**，由 lead 在文档复核后完成（以 lead 的 Git/Release 记录为准）。
+> 适用版本：`Cargo.toml` 版本 `0.3.0`（`build.rs` 的 VERSIONINFO 读取 `CARGO_PKG_VERSION`，当前 `0.3.0`）。v0.2.0 已发布（`main` `7e8f80f`、tag `v0.2.0`、GitHub Release `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B）；**v0.3.0 已发布**：`main` = `35841e6`（`35841e6d76322939e37dc6bd92fa248ce0f80f3d`），tag `v0.3.0` 指向同一提交；CI run **50589684566** 成功、Release run **50589698117** 成功；GitHub Release `v0.3.0` 于 2026-12-20T06:15:25Z（北京时间 14:15）发布（`draft=false`、`prerelease=false`；资产：zip 5,550,054 B / SHA-256 `cd0a99e7…`、setup 4,088,154 B / SHA-256 `76ed4e05…`、各自 `.sha256` 与 `SHA256SUMS.txt` 203 B；lead 已下载核对哈希；**产物未签名**）。发布结果以 lead 的 Git/Release 记录为准。
 >
 > 代码基线：2026-12-20 13:5x 的 `src/**`、`tests/**`、`Cargo.toml`、`build.rs`、`assets/**`、`installer/**`、`.github/workflows/release.yml`、`docs/SIGNING.md`。
 >
-> 验证摘要（2026-12-20，lead 13:5x 报告）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；测试 **172 passed = 132 单元（Windows）+ 40 集成**；release exe 12,187,648 B、mtime 2026-12-20 13:47:52、SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`；本地 NSIS 安装包 `lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（13:54:07，SHA-256 `CC1894DB2D1331B0B4CE51FE53253BCC030A360B616CE2463DCA0C81241DCFF3`），静默安装/启动/卸载实测通过；真机 E2E 见 §9.2；**CI/Release 尚未以 v0.3.0 实跑**；未配置签名证书，签名路径仅 workflow 代码、未真机验证。本文档由 arch-docs 于 13:55–14:0x 按 v0.3 源码同步。
+> 验证摘要（2026-12-20，lead 13:5x 报告 + 14:15 发布记录）：`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；测试 **172 passed = 132 单元（Windows）+ 40 集成**；开发机 release exe 12,187,648 B、mtime 2026-12-20 13:47:52、SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`；本地 NSIS 安装包 `lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（13:54:07，SHA-256 `CC1894DB2D1331B0B4CE51FE53253BCC030A360B616CE2463DCA0C81241DCFF3`），静默安装/启动/卸载实测通过；真机 E2E 见 §9.2；**v0.3.0 的 CI/Release 已在 runner 实跑成功**（CI run 50589684566 / Release run 50589698117），Release 已发布（2026-12-20 14:15），runner 资产 zip 5,550,054 B、setup 4,088,154 B 已由 lead 下载核对（详见 §9.1）；**未配置签名证书，发布产物未签名**，签名路径仅 workflow 代码、未用真实证书验证。本文档由 arch-docs 于 13:55–14:0x 按 v0.3 源码同步，并于 14:1x 回写发布结果。
 >
 > 适用范围：本文件只描述当前实现，不写路线图（见 `docs/roadmap-v0.2.md`）或提示词细节（见 `docs/PROMPT.md`）。图中/文中提到的行号均为当前源码行号，源码再改后需同步。
 >
@@ -31,8 +31,8 @@ v0.3 相对 v0.2 的关键增量：SSE 流式输出（逐字显示、`Delta`/`lo
 | `src/app.rs`（约 3215 行） | egui 应用核心：三页签 UI（查词/生词本/设置）/顶栏/状态栏、查询状态机（`lookup_seq`、流式 `Delta`、过期结果丢弃、pending 期间禁用保存/重解释）、后台线程与 `mpsc` channel、热键提示卡与白名单确认、主题与界面语言即时切换、数据目录迁移、托盘/关闭拦截、热键切换/重试、markdown 简易渲染、生词本/设置/缓存 UI、朗读引擎下拉、自定义预览与内联标记；5 个单测。 |
 | `src/llm.rs`（约 869 行） | OpenAI 兼容 `/chat/completions` 客户端（非流式 + SSE 流式）。`PROMPT_VERSION = "v3-2026-12-20"`（L13）；三套 `SYSTEM_PROMPT_*`（简洁/详解/整句，L15–85）；`explain()`（L115）/`explain_text()`（L127）为非流式入口（保留公开 API，UI 改走流式），`explain_stream()`（L142）/`explain_text_stream()`（L159）为流式入口；`ping()`（L442）；`effective_max_tokens()`（简洁词条 `clamp(1, 600)`，L181–186）；`language_instruction`（L197–202）；`sends_thinking_flag()` 只对 `api.deepseek.com` 发 `thinking`（L461–464）；`build_payload` 含 `model/messages/temperature/max_tokens/stream=false`（L466–483），`build_stream_payload` 追加 `stream: true` 与 `stream_options.include_usage`（L486–491）；`request` 非流式超时 120s/连接 15s、400/422 含 `thinking` 时去字段重试一次（L493–522）；`stream_request` 逐行 SSE，400/422 可依次去掉 `thinking`/`stream_options` 重试（最多 4 次尝试，L573–613）；`parse_sse_line`（L291–330）；`build_user_prompt(term, style, language)`（L615–632）、`build_text_prompt`（L634–636）；空内容、`finish_reason == "length"` 警告（`finish_explanation`，L265–278）、错误提取与截断；17 个单测（L661–868）。 |
 | `src/wordbook.rs`（约 953 行） | rusqlite 数据层：`Wordbook` 单连接；三张表 `words` / `lookup_cache` / `lookups`（DDL 见 §5.1）；`upsert/find/list/delete/delete_by_term/count`；`cache_get/cache_put/cache_count/cache_clear`；`checkpoint`（迁移前 `PRAGMA wal_checkpoint(TRUNCATE)`）；`record_lookup/lookup_stats`；CSV / Anki / TXT 导入导出与辅助解析；17 个单测（含 TXT 6 个、缓存/统计 3 个）。 |
-| `src/capture.rs`（约 582 行） | 取词管道：`read_clipboard_text`（arboard）、`CaptureSource { Selection, Clipboard }`、`Captured`；`copy_selection(500ms)` 先尝试 UIA（独立 worker + 预算），失败回退 Ctrl+C；回退路径等待修饰键释放（最多 800ms + 30ms）、保存原剪贴板、`SendInput` 注入 Ctrl+C、轮询剪贴板序列号（15ms）、读取（变化后 400ms / 未变化 120ms，20ms 间隔）、按 `decide()` 判定、还原纯文本剪贴板；13 个单测（`decide` / UIA 回退策略 / `Captured` 等）。 |
-| `src/uia.rs`（约 307 行） | Windows UI Automation `TextPattern` 取选区：COM MTA（`CoInitializeEx` + `CoUninitialize` guard）、`GetFocusedElement`、沿 ControlView 最多 6 层祖先、`GetSelection` 取首个 range、`GetText(-1)`；`sanitize_selection`（≤2000 字符、≤2 行、拒绝非空白控制字符、折叠空白）；非 Windows 返回 `None`；10 个单测（全部测 `sanitize_selection`）。 |
+| `src/capture.rs`（约 583 行） | 取词管道：`read_clipboard_text`（arboard）、`CaptureSource { Selection, Clipboard }`、`Captured`；`copy_selection(500ms)` 先尝试 UIA（独立 worker + 预算），失败回退 Ctrl+C；回退路径等待修饰键释放（最多 800ms + 30ms）、保存原剪贴板、`SendInput` 注入 Ctrl+C、轮询剪贴板序列号（15ms）、读取（变化后 400ms / 未变化 120ms，20ms 间隔）、按 `decide()` 判定、还原纯文本剪贴板；13 个单测（`decide` / UIA 回退策略 / `Captured` 等）。 |
+| `src/uia.rs`（约 308 行） | Windows UI Automation `TextPattern` 取选区：COM MTA（`CoInitializeEx` + `CoUninitialize` guard）、`GetFocusedElement`、沿 ControlView 最多 6 层祖先、`GetSelection` 取首个 range、`GetText(-1)`；`sanitize_selection`（≤2000 字符、≤2 行、拒绝非空白控制字符、折叠空白）；非 Windows 返回 `None`；10 个单测（全部测 `sanitize_selection`）。 |
 | `src/hotkey.rs`（约 323 行） | 热键文本解析/规范化/格式化：`DEFAULT_HOTKEY = "Ctrl+Alt+D"`、`HotkeySpec`、`normalize_hotkey`、`format_hotkey`/`format_hotkey_of`、`describe_register_error`；修饰键 Ctrl/Alt/Shift/Win，主键 A–Z、0–9、F1–F12，至少一个修饰键；9 个单测。 |
 | `src/conflict.rs`（约 126 行） | 热键冲突白名单：`normalize_process_names`（按中英文逗号/分号/换行拆分、取文件名、小写、补 `.exe`、去重排序）；`find_running`（Toolhelp32 进程快照，跳过自身 PID，按 exe 名忽略大小写匹配）；`terminate`（仅对传入 PID 调 `OpenProcess(PROCESS_TERMINATE)` + `TerminateProcess`，跳过 0/4/自身）；非 Windows 返回空/错误；2 个单测。 |
 | `src/settings.rs`（约 490 行） | 设置模型与路径解析：19 个字段（L77–112）及默认值（L114–137）；`AnswerStyle`（L11–40）、`EXPLAIN_LANGUAGES` 8 种语言（L43–52）、`TtsEngine` 默认 `auto`、`ResolvedDataDir`（L68–73）；`Settings::load`（L141，缺省/非法值回退、空 base_url/model 回填、`tts_engine` 规范化、`DEEPSEEK_API_KEY` 兜底）；`save`（L204，写 `for_disk(env_api_key)` 副本）；`for_disk`（L218，抹掉等于环境变量的 Key）；`has_api_key`（L229）、`endpoint`（L233）、`env_api_key`（L244）；`app_data_dir`/`settings_path`（L251/L261，settings.json 固定在 `%APPDATA%\LexiCode`）与 `resolve_data_dir`（L268）/`data_dir_or_default`（L306）/`data_dir_error`（L313）/`wordbook_path_for`（L318）/`audio_dir_for`（L323）；5 个单测。 |
@@ -561,15 +561,16 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 
 - **NSIS 安装包**（`installer/lexicode.nsi`，108 行）：NSIS 3.13、`Unicode true`；默认 `VERSION=0.0.0`、`OUTFILE=lexicode-<VERSION>-windows-x64-setup.exe`（构建时用 `/DVERSION=…`、`/DOUTFILE=…` 覆盖）；按当前用户安装到 `%LOCALAPPDATA%\Programs\LexiCode`（`RequestExecutionLevel user`，无需管理员）；安装 `lexicode.exe`、`LICENSE`、`README.md`，创建开始菜单与桌面快捷方式，写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LexiCode`（DisplayName/DisplayVersion/Publisher/DisplayIcon/InstallLocation/UninstallString/QuietUninstallString/NoModify/NoRepair/EstimatedSize 12000）；重复安装提示覆盖；卸载删除文件、快捷方式与卸载项，**保留 `%APPDATA%\LexiCode` 设置/生词本/音频**；MUI 简体中文 + English。
 - **发布工作流**（`.github/workflows/release.yml`，196 行）：`push` tag `v*` 触发，`windows-latest`，`permissions: contents: write`；`cargo build --release --locked`；校验 tag（去掉 `v`）与 `Cargo.toml` 版本一致（不一致报错退出）；若配置 `WINDOWS_SIGN_CERT_PFX_BASE64`/`WINDOWS_SIGN_CERT_PASSWORD` 则用 `signtool` 对 exe 签名（SHA-256 + 时间戳，时间戳 URL 默认 `http://timestamp.digicert.com`，可用 repo variable `WINDOWS_SIGN_TIMESTAMP_URL` 覆盖；未配置输出 warning 并跳过）；安装 NSIS（缺失时 `choco install nsis`）并构建 `setup.exe`（`makensis /DVERSION=… /DOUTFILE=… installer\lexicode.nsi`）；生成便携 zip `lexicode-v<ver>-windows-x64.zip`（`target\release\lexicode.exe` + `LICENSE` + `README.md`）；生成各产物 `.sha256`（小写十六进制）与 `SHA256SUMS.txt`；对 setup 也可选签名；用 `softprops/action-gh-release@v2` 创建 Release（自动 notes，附 zip、setup、各自 `.sha256`、`SHA256SUMS.txt` 共 5 个文件）。
-- **签名说明**（`docs/SIGNING.md`，104 行）：可选签名，未配置证书时发布未签名产物并给出 SmartScreen 提示说明；`signtool sign /fd SHA256 /f <pfx> /p <password> /tr <timestamp> /td SHA256` + `verify /pa /v`；PFX 证书通过 Secrets 注入，硬件令牌/云签名不在当前流水线支持范围；OV/EV 证书可减少 SmartScreen 警告但需积累声誉；仓库不存证书/密码。
+- **签名说明**（`docs/SIGNING.md`，113 行）：可选签名，未配置证书时发布未签名产物并给出 SmartScreen 提示说明；`signtool sign /fd SHA256 /f <pfx> /p <password> /tr <timestamp> /td SHA256` + `verify /pa /v`；PFX 证书通过 Secrets 注入，硬件令牌/云签名不在当前流水线支持范围；OV/EV 证书可减少 SmartScreen 警告但需积累声誉；仓库不存证书/密码。
 - **本地实测**（lead）：`makensis` 生成 `target\lexicode-v0.3.0-windows-x64-setup.exe` **4,086,729 B**（13:54:07，SHA-256 `CC1894DB2D1331B0B4CE51FE53253BCC030A360B616CE2463DCA0C81241DCFF3`，仓库根目录不保留该文件）；静默安装（文件/快捷方式/HKCU 卸载项 DisplayVersion 0.3.0）→ 安装版 exe 启动（窗口标题 LexiCode）→ 静默卸载后文件/快捷方式/注册表清理、`%APPDATA%\LexiCode` 保留；随后恢复桌面快捷方式指向 `target\release\lexicode.exe`。
-- **未验证/限制**：v0.3.0 的 tag、CI、Release 与发布产物尚未执行（v0.3 仅本地验证）；签名路径只有 workflow 代码、未用真实证书跑过；未做 MSI、自动更新、差分更新、ARM64/32 位安装包、多语言安装界面以外的本地化；安装包仅当前用户安装、不写 HKLM；卸载保留数据属有意设计；NSIS 需本机/runner 有 `makensis`（3.13）；Windows 可能对未签名安装包/exe 提示 SmartScreen。
+- **runner 发布实测**（2026-12-20 14:15，lead 核对）：GitHub Actions CI run **50589684566**（push `35841e6`）与 Release run **50589698117**（tag `v0.3.0`）均成功；Release 在 `windows-latest` 上实跑 release 构建、可选签名判断（未配置证书 → `::warning::` → 未签名产物）、安装 NSIS 并构建 `setup.exe`、生成 `.sha256`/`SHA256SUMS.txt`、发布 GitHub Release。资产：`lexicode-v0.3.0-windows-x64.zip` **5,550,054 B**（SHA-256 `cd0a99e7ecf6aa12c40c71307fca87bd3fab5fb655838fea1948a120d66a2082`）、`lexicode-v0.3.0-windows-x64-setup.exe` **4,088,154 B**（SHA-256 `76ed4e05c83250c96b731ffa876b0c8c7336d439b7fe65f4f89e86e4c499f8f8`）、zip `.sha256` 97 B、setup `.sha256` 103 B、`SHA256SUMS.txt` 203 B；lead 已下载核对哈希全部匹配。runner 的 setup（4,088,154 B）与本地构建（4,086,729 B）略有差异（环境/NSIS 版本差异，均成功）；产物未签名。
+- **未验证/限制**：发布流水线已在 runner 实跑成功，但**未配置签名证书，发布产物未签名**，签名步骤仅走了「未配置 → warning → 跳过」路径，PFX 签名/时间戳/verify 逻辑**未用真实证书验证**；未做 MSI、自动更新、差分更新、ARM64/32 位安装包、多语言安装界面以外的本地化；安装包仅当前用户安装、不写 HKLM；卸载保留数据属有意设计；NSIS 需本机/runner 有 `makensis`（3.13）；Windows 可能对未签名安装包/exe 提示 SmartScreen。
 
 ---
 
 ## 9. 验证、限制与待同步
 
-### 9.1 已完成的自动验证（lead 13:5x 报告）
+### 9.1 已完成的自动验证与发布（lead 13:5x 报告；发布结果 14:15）
 
 | 项 | 结果 | 来源 |
 | --- | --- | --- |
@@ -581,9 +582,10 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 | 单元测试分布 | app 5、autostart 2、capture 13、conflict 2、hotkey 9、i18n 6、llm 17、settings 5、single_instance 1、term 8、theme 13、tts 24（Windows；文件内 25）、uia 10、wordbook 17 | 源码 `#[test]` 计数（Windows 实际 132） |
 | 集成测试分布 | regression 6、settings 6、term 10、txt 6、wordbook 12 | `tests/*.rs` 计数 |
 | 集成测试性质 | 离线；不启动 GUI、不访问网络；临时文件在系统临时目录；不读写真实 `%APPDATA%` | 测试源码阅读 |
-| CI / Release（v0.3.0） | ⏳ 未执行 | v0.3 仅本地验证；`v0.3.0` tag/CI/Release 由 lead 在文档复核后执行 |
+| CI / Release（v0.3.0） | ✅ 已通过 | CI run **50589684566**（push `35841e6`）、Release run **50589698117**（tag `v0.3.0`）成功；Release 已发布（2026-12-20 14:15；`draft=false`、`prerelease=false`） |
+| GitHub Release 资产（v0.3.0） | ✅ 已发布并核对 | zip 5,550,054 B、setup 4,088,154 B、zip `.sha256` 97 B、setup `.sha256` 103 B、`SHA256SUMS.txt` 203 B；lead 下载后 SHA-256 全部匹配（zip `cd0a99e7…`、setup `76ed4e05…`）；**未签名**（证书未配置） |
 
-说明：以上构建/测试/安装包由 lead/Codex 执行；arch-docs 本轮**未运行** `cargo` 或 `git`，只读源码/测试/文档并做静态核对（测试标记计数 133 单元 + 40 集成）；真实运行结果以 lead 记录为准。
+说明：以上构建/测试/安装包与发布由 lead/Codex 执行；arch-docs 本轮**未运行** `cargo` 或 `git`，只读源码/测试/文档并做静态核对（测试标记计数 133 单元 + 40 集成）；真实运行结果以 lead 记录为准。发布流水线在 runner 上完整实跑：构建 release → 可选签名判断（未配置 → warning）→ NSIS 构建 → 生成 `.sha256`/`SHA256SUMS.txt` → 发布 Release；**签名步骤未用真实证书执行**。开发机 exe 12,187,648 B（13:47:52）与本地 setup 4,086,729 B 是开发机产物；Release 资产是 runner 构建的 zip 5,550,054 B 与 setup 4,088,154 B，runner setup 与本地 setup 体积略有差异（环境/NSIS 版本差异，均成功）。
 
 ### 9.2 真机验证状态（截至 2026-12-20 13:5x，来自 lead 报告与 AGENTS 记录）
 
@@ -592,7 +594,7 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 | 设置页滚动/换行（长文案） | ✅ 已通过（11:58；v0.3 中英文 TTS 区无裁剪） | 设置页可滚动，说明文字换行正常；lead 13:5x 复核设置页 TTS 区 |
 | 流式输出（真实请求） | ✅ 已通过（13:5x） | 约 1.5s 出现半段、spinner/“正在生成”可见、4.9s 完成；usage/缓存正常；断网/超时/网关报错/长回答边界未逐项记录 |
 | 在线 TTS 音色（有道/百度 MP3、停止） | ✅ 已通过（13:5x） | Auto + `getUserById` → 有道 MP3；百度 +「异步编程」→ 百度 MP3；停止正常；在线失败回退 SAPI 由单测覆盖，真机未逐项记录 |
-| 安装包（NSIS 本地构建/静默安装/启动/卸载） | ✅ 已通过（13:54） | setup 4,086,729 B；静默安装（文件/快捷方式/HKCU 卸载项）→ 安装版 exe 启动 → 静默卸载清理；`%APPDATA%\LexiCode` 保留；未签名 |
+| 安装包（NSIS 本地构建/静默安装/启动/卸载） | ✅ 已通过（13:54） | 本地 setup 4,086,729 B；静默安装（文件/快捷方式/HKCU 卸载项）→ 安装版 exe 启动 → 静默卸载清理；`%APPDATA%\LexiCode` 保留；runner 产物为 4,088,154 B（见下）；未签名 |
 | 设置页朗读引擎下拉/保存 | ✅ 已通过（13:5x） | 引擎切换并保存（`tts_engine=auto` 落盘）；中/英文设置页无裁剪 |
 | 真实整句翻译（翻译模式/文本结果） | ✅ 已通过（11:25） | 真实选中/输入整句翻译 |
 | 单实例（重复启动/托盘隐藏/最小化/`--minimized`） | ✅ 已通过（00:17–00:18） | 第二实例 exit 0、进程数 1、旧窗口恢复置前；`--minimized` 托盘启动后重复启动可显示主窗 |
@@ -613,8 +615,8 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 | 热键冲突提示卡 + 白名单关闭重试 | ✅ 已通过（12:14 E2E） | `conflict.rs` 2 单测；提示卡 + 白名单确认关闭 + 重试通过 |
 | UIA/热键取词 + 剪贴板恢复（逐应用矩阵：记事本/Chrome/VS Code/Word/Terminal 等） | ✅ 已通过（12:14 E2E，取词与剪贴板恢复） | `uia.rs` 10 单测（sanitize）+ `capture.rs` 13 单测（回退策略）；逐应用矩阵未逐项回填 |
 | CI / Release workflow（v0.2.0） | ✅ 已通过 | runner 实跑成功：CI run 50580646101；Release run 50580631828，已发布 zip 5,518,950 B + sha256 97 B |
-| CI / Release workflow（v0.3.0） | ⏳ 未执行 | 待 lead 提交推送、打 `v0.3.0` tag、验证 zip/setup/`.sha256`/`SHA256SUMS.txt` |
-| 代码签名 / 自动更新 | ❌ 未验证/未实现 | 签名路径仅 workflow 代码、无真实证书；自动更新未实现；见 §8.8、§9.3 |
+| CI / Release workflow（v0.3.0） | ✅ 已通过 | CI run 50589684566 / Release run 50589698117 成功；Release 已发布（14:15）；资产 zip 5,550,054 B、setup 4,088,154 B、`.sha256` 97 B/103 B、`SHA256SUMS.txt` 203 B，lead 核对哈希匹配 |
+| 代码签名 / 自动更新 | ❌ 未验证/未实现 | 签名证书未配置 → runner 走未配置分支、发布未签名产物；签名逻辑未用真实证书验证；自动更新未实现；见 §8.8、§9.3 |
 
 ### 9.3 已知限制与残余问题
 
@@ -650,14 +652,14 @@ CREATE INDEX IF NOT EXISTS idx_lookups_created ON lookups(created_at);
 22. 主题/i18n：`Theme::Auto` 依赖 egui `ThemePreference::System` 与系统主题检测（检测不到时回退深色）；主题/语言保存后立即生效，但未保存的 draft 不会预览；英文界面未覆盖后端错误、托盘菜单/窗口标题、`describe_register_error`，TTS 音色/引擎标签有中英两套但部分提示仍为中文；无 key 表/翻译工作流，新增文案要手工补齐中英。
 23. 托盘/自启：未处理 `WM_TASKBARCREATED`（Explorer 重启后图标不自动恢复）；托盘创建失败则无托盘（关闭即退出、`--minimized` 不隐藏）；`EmptyWorkingSet` 只是提示系统回收，不保证内存立即下降；自启只写 HKCU Run（无计划任务/服务/提权），`is_enabled` 是只读检查，不自动修复被手工删掉的值；`sync` 只在保存设置时调用。
 24. TTS：在线音色依赖百度/有道公开接口（非正式 API，可能限流/变更/失效；失败回退 SAPI，但不会自动重试下一轮）；在线请求 + MCI 启动在 UI 线程同步执行，首次播放/网络慢时界面等待；无 Edge TTS、无 `tts_voice`/`tts_rate`/试听/音量/字幕同步；`tts_engine` 仅对 `speak_with_options` 生效，`tts_cache=false` 或 `Sapi` 直接离线；MP3 缓存按 >1 KiB + 粗检有效，WAV 按 >44 字节，坏文件播放失败后删除重建；缓存键含全文、无容量上限/TTL；SAPI 回退时音色与旧版一致；SAPI 生成异常时最多 10s 阻塞。
-25. 安装包/签名/发布：NSIS 仅当前用户安装（`%LOCALAPPDATA%`），无 MSI/ARM64/32 位/自动更新/差分更新；卸载保留 `%APPDATA%\LexiCode`；未配置证书时产物未签名，SmartScreen 可能拦截；PFX 签名路径只有 workflow 代码、未真机验证，硬件令牌/云签名不支持；`release.yml` 依赖 runner 安装 `makensis` 与 GitHub 权限；v0.3.0 的 tag/CI/Release 尚未执行，发布结果以 lead 记录为准。
+25. 安装包/签名/发布：NSIS 仅当前用户安装（`%LOCALAPPDATA%`），无 MSI/ARM64/32 位/自动更新/差分更新；卸载保留 `%APPDATA%\LexiCode`；**v0.3.0 发布流水线已在 runner 实跑成功（Release run 50589698117），但未配置签名证书，发布产物未签名**，SmartScreen 可能拦截/提示未知发布者；PFX 签名/时间戳/verify 路径仅 workflow 代码、**未用真实证书验证**，硬件令牌/云签名不支持；`release.yml` 依赖 runner 安装 `makensis` 与 GitHub 权限；本地安装包 4,086,729 B 与 runner 4,088,154 B 略有差异（环境/NSIS 版本差异）。
 26. 后续项（未实现）：UIA 能力缓存/`IUIAutomation2` 超时、`WM_TASKBARCREATED` 托盘重建、Edge TTS、语音/语速/试听、自动更新、MSI/ARM64、按 exe 路径/签名的冲突白名单、配置版本迁移、查询缓存 TTL、`lookups` 清理、后端错误全量 i18n、迁移进度/取消。
-27. 构建/发布：`Cargo.toml` 版本 0.3.0，VERSIONINFO 读取 `CARGO_PKG_VERSION`（当前 0.3.0）；v0.2.0 已发布（`7e8f80f`、CI 50580646101 / Release 50580631828）；v0.3.0 尚未提交/打 tag/发布（由 lead 完成）；release exe 与本地 setup 为构建产物（体积/时间/哈希见 §9.1），未签名。
+27. 构建/发布：`Cargo.toml` 版本 0.3.0，VERSIONINFO 读取 `CARGO_PKG_VERSION`（当前 0.3.0）；v0.2.0 已发布（`7e8f80f`、CI 50580646101 / Release 50580631828）；**v0.3.0 已发布**（`main` `35841e6`、tag `v0.3.0`、CI 50589684566 / Release 50589698117、Release 2026-12-20 14:15）；开发机 release exe 12,187,648 B（13:47:52）与本地 setup 4,086,729 B 是开发机产物，Release 资产为 runner 构建的 zip 5,550,054 B 与 setup 4,088,154 B，均未签名。
 
 ### 9.4 文档同步范围与待同步项
 
-- 本轮（v0.3 文档同步，13:55–14:0x）只更新：`docs/ARCHITECTURE.md`、`docs/PROMPT.md`、`docs/roadmap-v0.2.md`、`docs/issues-from-dsh.md`、`docs/uia-research.md`（只补 v0.3 相关状态/引用，不整体重写调研正文）。未改 `README.md`/`CHANGELOG.md`/`CONTRIBUTING.md`/`docs/SIGNING.md`/`src/**`/`tests/**`/`Cargo.toml`/`build.rs`/`installer/**`/`.github/**`/`docs/分工详情单.md`/`AGENTS.md`。
-- **待同步**：`README.md`/`CHANGELOG.md`/`CONTRIBUTING.md` 由 readme-docs 同步；`AGENTS.md` 顶部“当前进度”与变更记录、`docs/分工详情单.md` 由 lead 维护；v0.3.0 提交/tag/CI/Release 与发布产物信息待 lead 执行后回写；签名路径未真机验证。
+- 本轮（发布结果回写，14:1x）只更新：`docs/ARCHITECTURE.md`、`docs/PROMPT.md`、`docs/roadmap-v0.2.md`、`docs/issues-from-dsh.md`、`docs/uia-research.md`、`docs/SIGNING.md`；未改 `README.md`/`CHANGELOG.md`/`CONTRIBUTING.md`/`docs/分工详情单.md`/`AGENTS.md`/`src/**`/`tests/**`/`Cargo.toml`/`build.rs`/`installer/**`/`.github/**`（此前 v0.3 文档同步轮次更新前五份，见 Git 历史与 `35841e6` 提交）。
+- **已回写**：v0.3.0 提交 `35841e6`、tag `v0.3.0`、CI/Release run、Release 资产与哈希、未签名状态见 §9.1/§9.2。`README.md`/`CHANGELOG.md`/`CONTRIBUTING.md` 由 readme-docs 同步，`AGENTS.md` 顶部“当前进度”与变更记录、`docs/分工详情单.md` 由 lead 维护。**待同步**：签名证书配置后的签名产物与 SmartScreen 验证；发布后补测项见 §9.3；若 `src/**` 再变需同步行号。
 - **待同步/不确定**：真机项以 lead 13:5x 报告与 AGENTS 记录为准（长回答/断网/超时、在线失败回退、8 语言矩阵、UIA 应用矩阵等未逐项回填）；若 lead/Codex 在本文件同步后继续改 `src/**`，行号与行为描述需再同步；`docs/uia-research.md` 的 §1–§4 仍是 0.1 基线调研，只有 §0.2/§3.5 追加落地说明。
 - 测试计数口径：`tts.rs` 共 25 个 `#[test]`，其中 1 个为 `#[cfg(not(windows))]`，Windows 上实际运行 24 个；`#[test]` 标记总数 173 = Windows 实际运行单元 132 + 该非 Windows 测试 1 + 集成 40；跨平台口径以 `cargo test` 输出为准。
 - 行号来自 2026-12-20 13:5x 的源码读取（`app.rs` 3215 行、`llm.rs` 869 行等）；此后 `src/**` 若再变以最新源码为准。

@@ -28,13 +28,14 @@ cargo build --release --locked
 makensis /DVERSION=0.3.0 /DOUTFILE=lexicode-v0.3.0-windows-x64-setup.exe installer\lexicode.nsi
 ```
 
-### 1.1 本地实测记录（2026-12-20）
+### 1.1 本地与 CI 实测记录（2026-12-20）
 
 - 环境：Windows 11，NSIS 3.13（`winget install NSIS.NSIS`），release exe 为 `0.3.0`（12,187,648 B，SHA-256 `60110C72…`）。
 - `makensis /DVERSION=0.3.0 /DOUTFILE=lexicode-v0.3.0-windows-x64-setup.exe installer\lexicode.nsi` 构建成功，安装包 **4,086,729 B**。
-- 静默安装 `setup.exe /S /D=D:\FY\target\nsis-test`：安装目录出现 `lexicode.exe`、`LICENSE`、`README.md`、`Uninstall.exe`；桌面与开始菜单快捷方式指向安装目录；`HKCU\...\Uninstall\LexiCode` 的 `DisplayVersion` 为 `0.3.0`；安装后的 exe 可启动（窗口标题 `LexiCode`）。
+- 静默安装 `setup.exe /S /D=<仓库路径>\target\nsis-test`（`<仓库路径>` 为测试机本仓库的绝对路径）：安装目录出现 `lexicode.exe`、`LICENSE`、`README.md`、`Uninstall.exe`；桌面与开始菜单快捷方式指向安装目录；`HKCU\...\Uninstall\LexiCode` 的 `DisplayVersion` 为 `0.3.0`；安装后的 exe 可启动（窗口标题 `LexiCode`）。
 - 静默卸载 `Uninstall.exe /S`：安装目录、快捷方式、卸载注册表项全部删除；`%APPDATA%\LexiCode` 的用户数据保留。
-- 说明：以上为本地验证；`v0.3.0` 的 GitHub Actions 发布流水线尚未在 runner 上实跑过安装包步骤（见 Releases 页面为准）；代码签名路径只用占位证书配置检查过 workflow 逻辑，**尚未用真实证书跑过**。未配置证书时发布的是未签名产物。
+- **GitHub Actions 实测（v0.3.0）**：Release run **50589698117**（tag `v0.3.0`；CI run 50589684566）在 `windows-latest` 上实跑成功：构建 release、可选签名判断、安装 NSIS 并构建安装包、生成 `.sha256`/`SHA256SUMS.txt`、发布 GitHub Release（2026-12-20 14:15，https://github.com/qui-kong-qi/LexiCode/releases/tag/v0.3.0 ）。runner 产物：zip `lexicode-v0.3.0-windows-x64.zip` 5,550,054 B（SHA-256 `cd0a99e7ecf6aa12c40c71307fca87bd3fab5fb655838fea1948a120d66a2082`）、setup `lexicode-v0.3.0-windows-x64-setup.exe` 4,088,154 B（SHA-256 `76ed4e05c83250c96b731ffa876b0c8c7336d439b7fe65f4f89e86e4c499f8f8`）、zip `.sha256` 97 B、setup `.sha256` 103 B、`SHA256SUMS.txt` 203 B；lead 已下载并核对 SHA-256 全部匹配。runner setup 与本地 4,086,729 B 略有差异（环境/NSIS 版本差异），两者均构建/安装成功。
+- 说明：以上本地与 runner 验证均为**未签名产物**（`WINDOWS_SIGN_CERT_PFX_BASE64` 未配置，workflow 走 `::warning::` → 跳过签名）；代码签名路径只用占位证书配置检查过 workflow 逻辑，**尚未用真实证书跑过**。未配置证书时发布的是未签名产物。
 
 ## 2. 代码签名（可选但推荐）
 
@@ -72,7 +73,7 @@ makensis /DVERSION=0.3.0 /DOUTFILE=lexicode-v0.3.0-windows-x64-setup.exe install
 
 ### 2.3 流水线行为
 
-- 未配置 `WINDOWS_SIGN_CERT_PFX_BASE64`：`Configure code signing` 步骤输出 `::warning::` 并跳过签名步骤，其余构建/打包/发布照常进行；
+- 未配置 `WINDOWS_SIGN_CERT_PFX_BASE64`：`Configure code signing` 步骤输出 `::warning::` 并跳过签名步骤，其余构建/打包/发布照常进行（v0.3.0 发布即走此路径，产物未签名）；
 - 已配置：先用 `signtool sign /fd SHA256 /f <pfx> /p <password> /tr <timestamp> /td SHA256` 签 `target\release\lexicode.exe`，再签安装包；每步之后 `signtool verify /pa /v` 校验；
 - 如果证书密码错误、时间戳服务不可用或证书过期，签名会失败并中断发布（避免发出「以为签了其实没签」的产物）。
 

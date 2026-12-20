@@ -4,7 +4,7 @@
 >
 > 代码基线：2026-12-20 13:5x 的 `src/llm.rs`（`PROMPT_VERSION = "v3-2026-12-20"`，L13）与 `src/app.rs` 中的调用/渲染（UI 已改用流式入口）。
 >
-> 验证背景：`cargo test` 172 passed = 132 单元（Windows）+ 40 集成（lead 13:5x 实测），其中 `llm.rs` 17 个单测；arch-docs 未运行 `cargo`/`git`，行号与测试名按 13:5x 源码静态核对。
+> 验证背景：`cargo test` 172 passed = 132 单元（Windows）+ 40 集成（lead 13:5x 实测），其中 `llm.rs` 17 个单测；v0.3.0 已发布（`main` `35841e6`、tag `v0.3.0`、CI 50589684566 / Release 50589698117 成功、Release 2026-12-20 14:15；资产见 `docs/ARCHITECTURE.md` §9.1）；arch-docs 未运行 `cargo`/`git`，行号与测试名按 13:5x 源码静态核对。
 >
 > 关联文档：`docs/ARCHITECTURE.md`（数据流/缓存/流式/限制）、`docs/roadmap-v0.2.md`（C-续5/D-续2 设计）、`docs/uia-research.md`（取词）。
 
@@ -281,7 +281,7 @@ v0.2 不再使用单一系统提示词，而是按场景/档位固定三套，�
 
 - 2026-12-20 11:25 真机“真实整句翻译”已通过；v0.2 真机项（主题/i18n、简洁/详解 + usage、缓存、解释语言 en-US 等）已于 lead 12:14 E2E 通过（见 `docs/ARCHITECTURE.md` §9.2）；
 - v0.3 流式真机（lead 13:5x）：约 1.5s 出现半段、spinner/“正在生成”可见、4.9s 完成；usage 与缓存正常；断网/超时/网关报错/长回答未逐项记录；在线 TTS 与安装包见 `docs/ARCHITECTURE.md` §9.2；
-- `cargo test` 由 lead 13:5x 实测 **172 passed = 132 单元 + 40 集成**（`llm.rs` 17 个）；`v0.2.0` tag 与 Release 已发布（CI 50580646101 / Release 50580631828，zip 5,518,950 B + `.sha256` 97 B）；**`v0.3.0` 尚未提交/tag/Release**（以 lead 记录为准）。
+- `cargo test` 由 lead 13:5x 实测 **172 passed = 132 单元 + 40 集成**（`llm.rs` 17 个）；`v0.2.0` tag 与 Release 已发布（CI 50580646101 / Release 50580631828，zip 5,518,950 B + `.sha256` 97 B）；**`v0.3.0` 已发布**（`main` `35841e6`、tag `v0.3.0`、CI 50589684566 / Release 50589698117 成功、Release 2026-12-20 14:15；runner 资产 zip 5,550,054 B / SHA-256 `cd0a99e7…`、setup 4,088,154 B / SHA-256 `76ed4e05…`、`.sha256` 97 B/103 B、`SHA256SUMS.txt` 203 B，**未签名**；详见 `docs/ARCHITECTURE.md` §9.1）。
 
 ### 5.3 不要做的事 / 不存在的配置
 

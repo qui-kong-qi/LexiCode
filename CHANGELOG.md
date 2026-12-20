@@ -2,13 +2,13 @@
 
 本文件记录 LexiCode 的显著变更。
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`0.3.0` 是当前版本（`Cargo.toml` 为 `0.3.0`，未发布）：v0.3 的改动尚未提交/推送，`v0.3.0` tag 尚未创建，GitHub Release 待发布。已发布的最新版本为 `0.2.0`（`main` `7e8f80f`、tag `v0.2.0`，预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，2026-12-20，CI run 50580646101 / Release run 50580631828 成功）。`0.1.0` 只是开发阶段的内部版本号，从未打过 tag 或发布，不再单列。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`0.3.0` 是当前版本，已于 2026-12-20 发布：`main` `35841e6`、tag `v0.3.0`、GitHub Release 已发布（2026-12-20T06:15:25Z / 北京时间 14:15），预编译包 `lexicode-v0.3.0-windows-x64.zip` 5,550,054 B、`lexicode-v0.3.0-windows-x64-setup.exe` 4,088,154 B、各 `.sha256` 与 `SHA256SUMS.txt`，CI run 50589684566 / Release run 50589698117 成功。`0.2.0` 已于 2026-12-20 发布（`main` 曾为 `7e8f80f`、tag `v0.2.0`，预编译包 `lexicode-v0.2.0-windows-x64.zip` 5,518,950 B 与 `.sha256` 97 B，CI run 50580646101 / Release run 50580631828 成功）。`0.1.0` 只是开发阶段的内部版本号，从未打过 tag 或发布，不再单列。
 
-## [0.3.0] - 未发布
+## [0.3.0] - 2026-12-20
 
-> 对应状态（2026-12-20，构建、测试与真机记录；不是发布日期，待发布后由维护者补日期）：`Cargo.toml` 版本 `0.3.0`；`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**172 passed = 132 单元 + 40 集成**；release 产物 `target/release/lexicode.exe` 为 12,187,648 字节，2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`；exe VERSIONINFO 的 FileVersion / ProductVersion 为 `0.3.0`（`build.rs` 从 `CARGO_PKG_VERSION` 读取）。
+> 对应状态（2026-12-20 发布；构建、测试与真机记录）：`Cargo.toml` 版本 `0.3.0`；`cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`cargo build --release --locked` 全绿；**172 passed = 132 单元 + 40 集成**；本地 release 产物 `target/release/lexicode.exe` 为 12,187,648 字节，2026-12-20 13:47:52 构建，SHA-256 `60110C720318D29131FFB2E99596BB53337286B05117FD1CEE42A5D6F747EEFA`（开发机构建；Release zip 内的 `lexicode.exe` 由 CI runner 构建，以 Release 资产为准）；exe VERSIONINFO 的 FileVersion / ProductVersion 为 `0.3.0`（`build.rs` 从 `CARGO_PKG_VERSION` 读取）。
 >
-> 仓库与发布：v0.3 的改动尚未提交/推送；`v0.3.0` tag 尚未创建，GitHub Release 待发布；**未在 GitHub runner 上实跑 v0.3.0 发布**；已发布的最新 Release 仍为 `v0.2.0`。本地已用 `makensis` 实测安装包：`lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（2026-12-20 13:54:07），静默安装/启动/卸载后文件、快捷方式、HKCU 卸载项（DisplayVersion 0.3.0）与 `%APPDATA%\LexiCode` 保留均符合预期；未配置签名证书，签名路径未真机验证（仅有 workflow 代码）。
+> 仓库与发布：v0.3 的改动已提交并推送，`main` = `35841e6`（`35841e6d76322939e37dc6bd92fa248ce0f80f3d`，「feat: v0.3.0 - streaming SSE output, online TTS voices, NSIS installer with optional code signing」）；tag `v0.3.0` 已推送到同一提交；**CI run 50589684566 与 Release run 50589698117 均成功**（https://github.com/qui-kong-qi/LexiCode/actions/runs/50589684566 、https://github.com/qui-kong-qi/LexiCode/actions/runs/50589698117 ），runner 上的 NSIS 构建、校验文件与 Release 发布步骤均实跑成功；**GitHub Release `v0.3.0` 已发布**（2026-12-20T06:15:25Z，北京时间 14:15，非 draft、非 prerelease：https://github.com/qui-kong-qi/LexiCode/releases/tag/v0.3.0 ）。Release 资产（已下载并核对 SHA-256 全部匹配）：`lexicode-v0.3.0-windows-x64.zip` 5,550,054 B（SHA-256 `cd0a99e7ecf6aa12c40c71307fca87bd3fab5fb655838fea1948a120d66a2082`）、`lexicode-v0.3.0-windows-x64-setup.exe` 4,088,154 B（SHA-256 `76ed4e05c83250c96b731ffa876b0c8c7336d439b7fe65f4f89e86e4c499f8f8`）、`lexicode-v0.3.0-windows-x64.zip.sha256` 97 B、`lexicode-v0.3.0-windows-x64-setup.exe.sha256` 103 B、`SHA256SUMS.txt` 203 B。本地另用 `makensis` 实测安装包：`lexicode-v0.3.0-windows-x64-setup.exe` 4,086,729 B（2026-12-20 13:54:07），与 runner 产物 4,088,154 B 略有差异（环境/NSIS 版本差异，两者均成功）；静默安装/启动/卸载后文件、快捷方式、HKCU 卸载项（DisplayVersion 0.3.0）与 `%APPDATA%\LexiCode` 保留均符合预期。**未配置签名证书**：runner 走「未配置 → warning → 发布未签名产物」路径，发布产物未签名（SmartScreen 提示），签名路径未用真实证书验证（仅有 workflow 代码）。
 >
 > 真机验证（2026-12-20）：流式逐字输出（约 1.5s 时已显示半段内容 +「正在生成」spinner，4.9s 完成，usage 行与缓存照常）、重复查询缓存命中、`tts_engine=auto` 短英文 `getUserById` 使用「在线音色 · 有道」并写入 `*.mp3`（5,184 B）、`tts_engine=baidu` 中文「异步编程」使用「在线音色 · 百度」并写入 `*.mp3`（12,384 B）、停止朗读正常、设置页「朗读引擎」下拉切换并保存（`tts_engine=auto` 落盘）、zh/dark 设置页无裁剪。
 
@@ -42,7 +42,7 @@
 
 - **流式输出**：依赖服务端支持 SSE；若服务端不返回末尾 usage，则没有用量行、本次统计按 0 token 记；中途出错保留界面已生成内容，但该次不写查询缓存、不计完成记录；总超时仍为 120 秒。
 - **在线音色**：依赖百度/有道公开 HTTP 接口，接口变更、限流或网络不通会回退 SAPI；`tts_cache = false` 时强制 SAPI（在线音源必须走缓存）；未采用 Edge TTS（开发机网络下其端点 TLS 握手被重置，不可用）；非 Windows 平台不支持朗读。
-- **安装包与签名**：NSIS 安装包本地实测通过，但**未在 GitHub runner 上实跑 v0.3.0 发布**，`v0.3.0` tag 尚未创建、GitHub Release 待发布；未配置签名证书，签名路径未真机验证（仅有 workflow 代码）；未配置时发布未签名产物，首次运行可能触发 SmartScreen；没有自动更新、MSI、崩溃上报或遥测。
+- **安装包与签名**：`v0.3.0` 已发布（2026-12-20；Release 资产 zip 5,550,054 B、setup.exe 4,088,154 B、各 `.sha256`、`SHA256SUMS.txt`）；runner 上 NSIS 构建与校验步骤实跑成功（本地 `makensis` 4,086,729 B 与 runner 产物略有差异）；未配置签名证书，发布产物未签名（首次运行可能触发 SmartScreen 提示），签名路径未用真实证书验证（仅有 workflow 代码）；没有自动更新、MSI、崩溃上报或遥测。
 - **请求**：思考模式仅对 `api.deepseek.com` 生效；查询缓存 key 不含 `thinking` / `max_tokens` / `temperature`，改这些参数不会自动失效旧缓存。
 - **取词 / 热键 / 托盘 / 本地化 / 数据目录 / 导入导出 / 生词本**：与 0.2.0 相同（见下方 0.2.0 小节与 README）。
 - **平台**：面向 Windows 10/11；非 Windows 平台未适配、未验证。
